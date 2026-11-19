@@ -1,0 +1,28 @@
+{
+  "name": "umbrel-desktop",
+  "productName": "Umbrel Desktop",
+  "version": "1.0.0",
+  "description": "Dedicated fullscreen-capable Mac app for your Umbrel server, with native-looking app shortcuts",
+  "main": "main.js",
+  "author": "Zahir Joolay",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac --universal"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.joolay.umbreldesktop",
+    "productName": "Umbrel Desktop",
+    "files": ["main.js", "preload.js", "lib/**", "renderer/**", "package.json"],
+    "mac": {
+      "category": "public.app-category.utilities",
+      "target": [{ "target": "dmg", "arch": ["universal"] }, { "target": "zip", "arch": ["universal"] }],
+      "icon": "build/icon.png",
+      "identity": null
+    }
+  }
+}

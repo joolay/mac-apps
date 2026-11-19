@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Umbrel Desktop</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; script-src 'self' 'unsafe-inline'">
+<link rel="stylesheet" href="glass.css">
+<style>
+  :root{--accent:#0f8b8d;--accent-2:#3fd0c9;--accent-t:#fff}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--accent:#3fd0c9;--accent-2:#7ee6df;--accent-t:#04211f}}
+  body{-webkit-user-select:none;user-select:none}
+  .topbar{-webkit-app-region:drag;padding-left:84px}
+  .topbar .btn,.topbar input{-webkit-app-region:no-drag}
+  .wrap{max-width:900px;margin:0 auto;padding:22px 24px 40px}
+  .tile{text-align:left}
+  .tile-ic img{width:30px;height:30px;object-fit:contain}
+  .tile-ic.img{background:var(--glass-strong);box-shadow:var(--shadow)}
+  .tname{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .turl{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tbtns{display:flex;gap:6px;flex-wrap:wrap}
+  .empty{text-align:center;color:var(--muted);grid-column:1/-1}
+</style>
+</head>
+<body>
+<div class="topbar"><div class="brand">Umbrel Desktop</div><span class="chip" id="srv"></span></div>
+<div class="wrap">
+
+<section id="setup" class="hidden">
+  <h1>Connect to your Umbrel</h1>
+  <p class="sub">Enter your server address. Settings are saved on this Mac and survive app updates.</p>
+  <div class="card">
+    <label>Server address<input id="server" type="text" placeholder="umbrel.local" spellcheck="false" autofocus></label>
+    <div class="row">
+      <button id="test" class="btn">Test connection</button>
+      <button id="save" class="btn primary">Connect</button>
+    </div>
+    <div id="smsg" class="error" style="margin-top:10px"></div>
+  </div>
+</section>
+
+<section id="manager" class="hidden">
+  <h1>Apps &amp; Shortcuts</h1>
+  <p class="sub">Open an app from your Umbrel dashboard and it appears here. Create a Mac app to give it its own Dock icon, window and Cmd-Tab entry.</p>
+  <div class="card">
+    <div class="row">
+      <input id="addname" type="text" placeholder="Name (e.g. Stremio)" style="flex:1">
+      <input id="addurl" type="text" placeholder="umbrel.local:4000" style="flex:1.4">
+      <button id="add" class="btn">Add app</button>
+    </div>
+  </div>
+  <div id="grid" class="tiles"></div>
+  <div class="row spread" style="margin-top:20px">
+    <label class="inline" style="margin:0"><input id="fs" type="checkbox"> Launch main window in fullscreen</label>
+    <div class="row"><button id="togglefs" class="btn">Toggle Fullscreen</button><button id="change" class="btn">Change server…</button></div>
+  </div>
+  <div id="mmsg" class="small" style="margin-top:10px;min-height:18px"></div>
+</section>
+
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const setupMode = new URLSearchParams(location.search).get('setup') === '1';
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function show(w) { $('setup').classList.toggle('hidden', w !== 'setup'); $('manager').classList.toggle('hidden', w !== 'manager'); }
+function msg(t, cls) { const m = $('mmsg'); m.textContent = t; m.className = 'small ' + (cls || 'muted'); }
+
+async function render() {
+  const { cfg, isMac, packaged } = await umbrel.getState();
+  $('srv').textContent = cfg.server ? cfg.server.replace(/^https?:\/\//, '') : 'not connected';
+  if (setupMode || !cfg.server) { show('setup'); $('server').value = cfg.server.replace(/^https?:\/\//, ''); return; }
+  show('manager');
+  $('fs').checked = !!cfg.fullscreen;
+  const grid = $('grid');
+  if (!cfg.apps.length) {
+    grid.innerHTML = '<div class="card empty">No apps yet. Open an app from your Umbrel dashboard, or add one above.</div>';
+    return;
+  }
+  grid.innerHTML = cfg.apps.map((a) => `
+    <div class="tile" data-id="${esc(a.id)}">
+      <div class="tile-head">
+        <div class="tile-ic ${a.icon ? 'img' : ''}">${a.icon ? `<img src="file://${encodeURI(a.icon)}">` : esc(a.name.charAt(0).toUpperCase())}</div>
+        <div style="min-width:0"><div class="tname">${esc(a.name)}</div><div class="turl">${esc(a.url.replace(/^https?:\/\//, ''))}</div></div>
+      </div>
+      <div class="tbtns">
+        <button data-act="open" class="btn small primary">Open</button>
+        <button data-act="mac" class="btn small" ${isMac && packaged ? '' : 'disabled title="Needs the packaged Mac app"'}>Create Mac App</button>
+        <button data-act="rm" class="btn small danger">Remove</button>
+      </div>
+    </div>`).join('');
+}
+
+$('grid').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button'); if (!btn) return;
+  const id = btn.closest('.tile').dataset.id;
+  if (btn.dataset.act === 'open') umbrel.openApp(id);
+  if (btn.dataset.act === 'rm') umbrel.removeApp(id);
+  if (btn.dataset.act === 'mac') {
+    btn.disabled = true; btn.textContent = 'Creating…';
+    try { await umbrel.createShortcut(id); msg('Created in ~/Applications. Drag it to your Dock.', 'ok-msg'); }
+    catch (err) { msg(err.message.replace(/^Error invoking remote method '[^']+': Error: /, ''), 'error'); }
+    btn.disabled = false; btn.textContent = 'Create Mac App';
+  }
+});
+
+$('test').onclick = async () => {
+  $('smsg').className = 'muted small'; $('smsg').textContent = 'Testing…';
+  const r = await umbrel.testServer($('server').value);
+  $('smsg').className = r.ok ? 'ok-msg' : 'error';
+  $('smsg').textContent = r.ok ? 'Umbrel reachable.' : 'Could not reach that address.';
+};
+$('save').onclick = () => { if ($('server').value.trim()) umbrel.saveServer($('server').value); };
+$('server').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('save').click(); });
+$('add').onclick = async () => {
+  if (!$('addurl').value.trim()) return;
+  await umbrel.addApp({ name: $('addname').value.trim(), url: $('addurl').value });
+  $('addname').value = $('addurl').value = '';
+};
+$('fs').onchange = (e) => umbrel.setFullscreenOnLaunch(e.target.checked);
+$('togglefs').onclick = () => umbrel.toggleFullscreen();
+$('change').onclick = () => { location.search = '?setup=1'; };
+umbrel.onState(render);
+render();
+</script>
+</body>
+</html>

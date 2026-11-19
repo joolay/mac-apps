@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Unreachable</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'">
+<link rel="stylesheet" href="glass.css">
+<style>:root{--accent:#0f8b8d;--accent-2:#3fd0c9;--accent-t:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--accent:#3fd0c9;--accent-2:#7ee6df;--accent-t:#04211f}}
+.login-card{text-align:center;padding:32px}</style>
+</head>
+<body><div class="login"><div class="login-card">
+  <h1>Can't reach your Umbrel</h1>
+  <p class="sub" id="u" style="word-break:break-all"></p>
+  <button class="btn primary pill" onclick="location.href = target">Try again</button>
+</div></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const target = q.get('url') || '/';
+  document.getElementById('u').textContent = target + ' (' + (q.get('err') || 'offline') + ')';
+</script>
+</body>
+</html>
