@@ -91,14 +91,25 @@ struct JamzAPI {
     }
 
     /// Signs in with the JoolzApp account; returns the session token (valid 90 days).
+    /// Failures say exactly what came back, so a wall in front of the app (Umbrel login, a gate) is easy to tell from a wrong password.
     static func login(server: String, email: String, password: String) async throws -> String {
         let api = try JamzAPI(server: server)
         let body = try JSONSerialization.data(withJSONObject: ["email": email, "password": password, "remember": true])
-        let (data, resp) = try await URLSession.shared.data(for: api.request("api/account/login", method: "POST", body: body))
-        if let h = resp as? HTTPURLResponse, h.statusCode == 401 { throw APIError.server(401, "That email and password don't match.") }
-        try api.check(data, resp)
+        let req = try api.request("api/account/login", method: "POST", body: body)
+        let result: (Data, URLResponse)
+        do { result = try await URLSession.shared.data(for: req) }
+        catch { throw APIError.server(0, "Couldn't reach \(req.url?.absoluteString ?? api.base.absoluteString): \(error.localizedDescription)") }
+        let (data, resp) = result
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let isJSON = (resp.mimeType ?? "").contains("json")
         struct R: Decodable { let token: String }
-        return try JSONDecoder().decode(R.self, from: data).token
+        if (200..<300).contains(code), isJSON, let r = try? JSONDecoder().decode(R.self, from: data) { return r.token }
+        if !isJSON {
+            let first = String((String(data: data, encoding: .utf8) ?? "").replacingOccurrences(of: "\n", with: " ").prefix(140))
+            throw APIError.server(code, "\(req.url?.host ?? "The server") answered with a web page (HTTP \(code)), not the app's sign-in. Something in front of JoolzJamz is in the way (Umbrel's own login or a gate). It said: \(first)")
+        }
+        let msg = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["message"] as? String ?? ""
+        throw APIError.server(code, "HTTP \(code) from \(req.url?.host ?? "server"): \(msg.isEmpty ? "no message" : msg)")
     }
 
     func playlists() async throws -> [Playlist] {
