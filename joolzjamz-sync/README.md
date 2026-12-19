@@ -10,4 +10,4 @@ On the card: one folder per playlist, songs named `001 - Artist - Title.mp3` (pl
 
 Uses these JoolzJamz routes: `POST /api/account/login`, `GET /api/state`, `/api/tracks`, `/api/saved`, `/api/library/file`.
 
-Updates: the app checks the GitHub releases of joolay/mac-apps at launch and every 6 hours (never during a sync), downloads a newer `joolzjamz-sync-v<version>` release, swaps itself and reopens. "Check for updates" at the bottom does it on demand. To publish a version: push a tag `joolzjamz-sync-v1.0.1`; the workflow builds the universal app and attaches `JoolzJamz-Sync-universal.zip` to the release.
+Updates: the app checks the GitHub releases of joolay/mac-apps at launch and every 6 hours (never during a sync), downloads a newer `joolzjamz-sync-v<version>` release, swaps itself and reopens. "Check for updates" at the bottom does it on demand. To publish a version: raise the number in `joolzjamz-sync/VERSION` and merge to main; the workflow builds the universal app and publishes release `joolzjamz-sync-v<version>` with `JoolzJamz-Sync-universal.zip`.
