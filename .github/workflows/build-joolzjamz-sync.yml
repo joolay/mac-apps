@@ -14,7 +14,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build universal app (Apple Silicon + Intel)
-        run: ./build-app.sh
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then export VERSION="${GITHUB_REF_NAME#joolzjamz-sync-v}"; fi
+          ./build-app.sh
       - name: Check it is universal
         run: lipo -info "JoolzJamz Sync.app/Contents/MacOS/JoolzJamzSync"
       - name: Zip the app

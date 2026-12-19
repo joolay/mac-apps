@@ -15,7 +15,26 @@ struct JoolzJamzSyncApp: App {
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
-    var body: some View { model.signedIn ? AnyView(SyncView()) : AnyView(LoginView()) }
+    var body: some View {
+        VStack(spacing: 0) {
+            if model.signedIn { SyncView() } else { LoginView() }
+            UpdateFooter(updater: model.updater)
+        }
+        .onAppear { model.updater.start { model.syncer.running } }
+    }
+}
+
+struct UpdateFooter: View {
+    @ObservedObject var updater: Updater
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Version \(updater.current)")
+            if !updater.status.isEmpty { Text("· " + updater.status).lineLimit(1) }
+            Spacer()
+            Button("Check for updates") { Task { await updater.check(manual: true) } }.buttonStyle(.link).disabled(updater.busy)
+        }
+        .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 6)
+    }
 }
 
 struct LoginView: View {

@@ -15,6 +15,7 @@ final class AppModel: ObservableObject {
     @Published var busy = false
     @Published var options = SyncOptions()
     let syncer = Syncer()
+    let updater = Updater()
 
     init() {
         server = d.string(forKey: "server") ?? ""
