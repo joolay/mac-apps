@@ -10,7 +10,7 @@ final class AppModel: ObservableObject {
     @Published var playlists: [Playlist] = []
     @Published var selected: Set<String> { didSet { d.set(Array(selected), forKey: "selected") } }
     @Published var volumes: [URL] = []
-    @Published var dest: URL? { didSet { d.set(dest?.path, forKey: "dest") } }
+    @Published var dests: [URL] { didSet { d.set(dests.map(\.path), forKey: "dests") } }   // every card (or folder) to sync to, at the same time
     @Published var message = ""
     @Published var busy = false
     @Published var options = SyncOptions()
@@ -22,7 +22,7 @@ final class AppModel: ObservableObject {
         email = d.string(forKey: "email") ?? ""
         selected = Set(d.stringArray(forKey: "selected") ?? [])
         token = Keychain.get("token")
-        if let p = d.string(forKey: "dest") { dest = URL(fileURLWithPath: p) }
+        dests = (d.stringArray(forKey: "dests") ?? (d.string(forKey: "dest").map { [$0] } ?? [])).map { URL(fileURLWithPath: $0) }
         refreshVolumes()
         for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
@@ -41,9 +41,9 @@ final class AppModel: ObservableObject {
             let v = try? $0.resourceValues(forKeys: Set(keys))
             return ($0.path != "/") && (v?.volumeIsRemovable == true || (v?.volumeIsEjectable == true && v?.volumeIsInternal != true))
         }
-        // A card that was chosen but has been pulled out is forgotten.
-        if let dest, !FileManager.default.fileExists(atPath: dest.path) { self.dest = nil }
-        if dest == nil, volumes.count == 1 { dest = volumes[0] }
+        // A card that was chosen but has been pulled out is forgotten; with nothing chosen, every card found is chosen.
+        dests = dests.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if dests.isEmpty { dests = volumes }
     }
 
     func chooseFolder() {
@@ -51,7 +51,7 @@ final class AppModel: ObservableObject {
         p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
         p.directoryURL = URL(fileURLWithPath: "/Volumes")
         p.prompt = "Use this folder"
-        if p.runModal() == .OK { dest = p.url }
+        if p.runModal() == .OK, let u = p.url, !dests.contains(u) { dests.append(u) }
     }
 
     func signIn(password: String) async {
@@ -78,10 +78,11 @@ final class AppModel: ObservableObject {
     }
 
     func startSync() {
-        guard let token, let dest else { return }
+        guard let token, !dests.isEmpty else { return }
+        let dests = self.dests
         let chosen = playlists.filter { selected.contains($0.id) }
         guard !chosen.isEmpty, let api = try? JamzAPI(server: server, token: token) else { return }
         let opts = options
-        Task { await syncer.run(api: api, playlists: chosen, dest: dest, options: opts) }
+        Task { await syncer.run(api: api, playlists: chosen, dests: dests, options: opts) }
     }
 }

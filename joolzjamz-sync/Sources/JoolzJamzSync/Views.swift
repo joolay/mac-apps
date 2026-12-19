@@ -65,6 +65,8 @@ struct SyncView: View {
     struct Inner: View {
         @EnvironmentObject var model: AppModel
         @ObservedObject var syncer: Syncer
+        private var cardList: [URL] { model.volumes + model.dests.filter { !model.volumes.contains($0) } }
+        private func free(_ u: URL) -> String { Syncer.freeSpace(u).map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) + " free" } ?? "" }
         var body: some View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -94,18 +96,23 @@ struct SyncView: View {
                     }
                 }.frame(minHeight: 180)
 
-                GroupBox("SD card") {
-                    HStack {
-                        Picker("Card", selection: Binding(get: { model.dest }, set: { model.dest = $0 })) {
-                            Text("Choose…").tag(URL?.none)
-                            ForEach(model.volumes, id: \.self) { Text($0.lastPathComponent).tag(URL?.some($0)) }
-                            if let d = model.dest, !model.volumes.contains(d) { Text(d.path).tag(URL?.some(d)) }
-                        }.labelsHidden()
-                        Button("Other folder…") { model.chooseFolder() }
-                        Button { model.refreshVolumes() } label: { Image(systemName: "arrow.clockwise") }.help("Look for cards again")
-                    }
-                    if let d = model.dest { Text(d.path).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
-                    else if model.volumes.isEmpty { Text("No SD card found. Put it in and it appears here.").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                GroupBox("SD cards (synced at the same time)") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(cardList, id: \.self) { url in
+                            HStack {
+                                Toggle(isOn: Binding(get: { model.dests.contains(url) }, set: { on in if on { if !model.dests.contains(url) { model.dests.append(url) } } else { model.dests.removeAll { $0 == url } } })) {
+                                    Text(url.lastPathComponent)
+                                }
+                                Spacer()
+                                Text(free(url)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        if cardList.isEmpty { Text("No SD card found. Put the cards in and they appear here.").font(.caption).foregroundStyle(.secondary) }
+                        HStack {
+                            Button("Add other folder…") { model.chooseFolder() }
+                            Button { model.refreshVolumes() } label: { Image(systemName: "arrow.clockwise") }.help("Look for cards again")
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 DisclosureGroup("Options") {
@@ -125,7 +132,7 @@ struct SyncView: View {
                 HStack {
                     Button(syncer.running ? "Stop" : "Sync to card") { syncer.running ? syncer.cancel() : model.startSync() }
                         .buttonStyle(.borderedProminent).controlSize(.large)
-                        .disabled(!syncer.running && (model.selected.isEmpty || model.dest == nil))
+                        .disabled(!syncer.running && (model.selected.isEmpty || model.dests.isEmpty))
                     if syncer.running { ProgressView(value: syncer.progress).frame(maxWidth: .infinity) }
                 }
                 if !syncer.status.isEmpty { Text(syncer.status).font(.callout).lineLimit(2) }

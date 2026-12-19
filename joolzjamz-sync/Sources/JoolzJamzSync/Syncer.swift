@@ -86,7 +86,27 @@ final class Syncer: ObservableObject {
         }
     }
 
-    func run(api: JamzAPI, playlists: [Playlist], dest: URL, options: SyncOptions) async {
+    /// Free bytes on the card's volume, or nil when the system can't tell (then nothing is blocked: a full card shows up as a failed copy).
+    static func freeSpace(_ url: URL) -> Int64? {
+        if let a = try? FileManager.default.attributesOfFileSystem(forPath: url.path), let n = a[.systemFreeSize] as? NSNumber, n.int64Value > 0 { return n.int64Value }
+        return nil
+    }
+
+    /// Copies a downloaded file into a card's playlist folder (via a .part file so a pulled card never keeps half a song).
+    nonisolated static func place(_ tmp: URL, in folder: URL, as name: String) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent(name), part = folder.appendingPathComponent(name + ".part")
+        try? fm.removeItem(at: part)
+        try fm.copyItem(at: tmp, to: part)
+        try? fm.removeItem(at: target)
+        try fm.moveItem(at: part, to: target)
+    }
+
+    private struct Target { let dest: URL; let folder: URL; var name: String { dest.lastPathComponent } }
+
+    /// Syncs the playlists to every card at the same time: each song is fetched from the Umbrel once and written to all cards in parallel.
+    func run(api: JamzAPI, playlists: [Playlist], dests: [URL], options: SyncOptions) async {
         guard !running else { return }
         running = true; cancelled = false; log = []; progress = 0
         defer { running = false }
@@ -104,71 +124,89 @@ final class Syncer: ObservableObject {
                     plan = try await self.plan(api: api, playlist: pl, options: options)
                 }
 
-                // What really needs copying, and does it fit?
-                let folder = dest.appendingPathComponent(Self.safe(pl.name), isDirectory: true)
-                var toCopy: [Item] = [], bytes = 0
+                // What each card still needs, and does it fit? A card that is really full is skipped; the others carry on.
+                var targets = dests.map { Target(dest: $0, folder: $0.appendingPathComponent(Self.safe(pl.name), isDirectory: true)) }
+                var needs: [(Item, [Target])] = []
+                var bytes: [URL: Int64] = [:]
                 for it in plan.items {
-                    let have = (try? fm.attributesOfItem(atPath: folder.appendingPathComponent(it.name).path))?[.size] as? Int
-                    if let have, let want = it.file.size, have == want { continue }
-                    toCopy.append(it); bytes += it.file.size ?? 0
+                    var t: [Target] = []
+                    for tg in targets {
+                        let have = (try? fm.attributesOfItem(atPath: tg.folder.appendingPathComponent(it.name).path))?[.size] as? Int
+                        if let have, let want = it.file.size, have == want { continue }
+                        t.append(tg); bytes[tg.dest, default: 0] += Int64(it.file.size ?? 0)
+                    }
+                    if !t.isEmpty { needs.append((it, t)) }
                 }
-                if let free = try? dest.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, Int64(bytes) > free {
-                    let need = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-                    let have = ByteCountFormatter.string(fromByteCount: free, countStyle: .file)
-                    throw NSError(domain: "JoolzJamzSync", code: 1, userInfo: [NSLocalizedDescriptionKey: "Not enough room on the card for “\(pl.name)”: \(need) needed, \(have) free."])
+                for tg in targets {
+                    if let free = Self.freeSpace(tg.dest), (bytes[tg.dest] ?? 0) > free {
+                        let need = ByteCountFormatter.string(fromByteCount: bytes[tg.dest] ?? 0, countStyle: .file), have = ByteCountFormatter.string(fromByteCount: free, countStyle: .file)
+                        say("Card “\(tg.name)” skipped for “\(pl.name)”: \(need) needed, \(have) free.")
+                        targets.removeAll { $0.dest == tg.dest }
+                        needs = needs.map { ($0.0, $0.1.filter { $0.dest != tg.dest }) }.filter { !$0.1.isEmpty }
+                    }
                 }
+                if targets.isEmpty { throw NSError(domain: "JoolzJamzSync", code: 1, userInfo: [NSLocalizedDescriptionKey: "No card has room for “\(pl.name)”."]) }
+                for tg in targets { try fm.createDirectory(at: tg.folder, withIntermediateDirectories: true) }
 
-                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-                for (n, it) in toCopy.enumerated() {
+                for (n, (it, tgs)) in needs.enumerated() {
                     if cancelled { throw CancellationError() }
-                    status = "“\(pl.name)”: copying \(n + 1) of \(toCopy.count): \(it.name)"
+                    status = "“\(pl.name)”: copying \(n + 1) of \(needs.count) to \(tgs.count > 1 ? "\(tgs.count) cards" : tgs[0].name): \(it.name)"
                     do {
                         let tmp = try await api.download(path: it.file.path)
-                        let target = folder.appendingPathComponent(it.name)
-                        let part = folder.appendingPathComponent(it.name + ".part")
-                        try? fm.removeItem(at: part)
-                        try fm.moveItem(at: tmp, to: part)
-                        try? fm.removeItem(at: target)
-                        try fm.moveItem(at: part, to: target)
-                        copied += 1
+                        defer { try? fm.removeItem(at: tmp) }
+                        let name = it.name
+                        let results = await withTaskGroup(of: (String, String?).self) { group -> [(String, String?)] in
+                            for tg in tgs { group.addTask { do { try Self.place(tmp, in: tg.folder, as: name); return (tg.name, nil) } catch { return (tg.name, error.localizedDescription) } } }
+                            var out: [(String, String?)] = []
+                            for await r in group { out.append(r) }
+                            return out
+                        }
+                        for (card, err) in results {
+                            if let err { failed += 1; say("Could not copy “\(name)” to “\(card)”: \(err)") } else { copied += 1 }
+                        }
                     } catch let e as APIError {
                         if case .signedOut = e { throw e }
-                        failed += 1; say("Could not copy “\(it.name)”: \(e.localizedDescription)")
+                        failed += 1; say("Could not fetch “\(it.name)”: \(e.localizedDescription)")
                     } catch {
-                        failed += 1; say("Could not copy “\(it.name)”: \(error.localizedDescription)")
+                        failed += 1; say("Could not fetch “\(it.name)”: \(error.localizedDescription)")
                     }
-                    progress = (Double(index) + Double(n + 1) / Double(max(toCopy.count, 1))) / Double(playlists.count)
+                    progress = (Double(index) + Double(n + 1) / Double(max(needs.count, 1))) / Double(playlists.count)
                 }
 
-                // Tidy the folder and write its .m3u8.
-                if options.removeStale {
-                    let keep = Set(plan.items.map { $0.name.lowercased() })
-                    for f in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
-                        let ext = (f as NSString).pathExtension.lowercased()
-                        if audioExt.contains(ext), !keep.contains(f.lowercased()) {
-                            try? fm.removeItem(at: folder.appendingPathComponent(f))
-                            say("Removed “\(f)” (no longer in “\(pl.name)”).")
+                // Tidy every card's folder and write its .m3u8.
+                for tg in targets {
+                    if options.removeStale {
+                        let keep = Set(plan.items.map { $0.name.lowercased() })
+                        for f in (try? fm.contentsOfDirectory(atPath: tg.folder.path)) ?? [] {
+                            let ext = (f as NSString).pathExtension.lowercased()
+                            if audioExt.contains(ext), !keep.contains(f.lowercased()) {
+                                try? fm.removeItem(at: tg.folder.appendingPathComponent(f))
+                                say("Removed “\(f)” from “\(tg.name)” (no longer in “\(pl.name)”).")
+                            }
                         }
                     }
+                    if options.writeM3U {
+                        var m = "#EXTM3U\n"
+                        for it in plan.items { m += "#EXTINF:\(it.secs),\(it.title)\n\(it.name)\n" }
+                        try? m.write(to: tg.folder.appendingPathComponent(Self.safe(pl.name) + ".m3u8"), atomically: true, encoding: .utf8)
+                    }
                 }
-                if options.writeM3U {
-                    var m = "#EXTM3U\n"
-                    for it in plan.items { m += "#EXTINF:\(it.secs),\(it.title)\n\(it.name)\n" }
-                    try m.write(to: folder.appendingPathComponent(Self.safe(pl.name) + ".m3u8"), atomically: true, encoding: .utf8)
-                }
-                var line = "“\(pl.name)”: \(plan.items.count) songs on the card"
+                var line = "“\(pl.name)”: \(plan.items.count) songs on \(targets.map(\.name).joined(separator: " and "))"
                 if !plan.missing.isEmpty { line += "; \(plan.missing.count) still missing on the Umbrel" + (options.downloadMissing ? " (it couldn't save them)." : " (skipped; switch on “Save missing songs on the Umbrel first”).") }
                 say(line)
                 progress = Double(index + 1) / Double(playlists.count)
             }
-            status = failed == 0 ? "Done. \(copied) songs copied." : "Done with \(failed) problem(s). See the list below."
-            if options.ejectWhenDone, let vol = try? dest.resourceValues(forKeys: [.volumeURLKey]).volume {
-                do { try NSWorkspace.shared.unmountAndEjectDevice(at: vol); say("The card was ejected. You can remove it.") }
-                catch { say("Couldn't eject the card: \(error.localizedDescription)") }
+            status = failed == 0 ? "Done. \(copied) song copies written." : "Done with \(failed) problem(s). See the list below."
+            if options.ejectWhenDone {
+                for d in dests {
+                    guard let vol = try? d.resourceValues(forKeys: [.volumeURLKey]).volume else { continue }
+                    do { try NSWorkspace.shared.unmountAndEjectDevice(at: vol); say("“\(d.lastPathComponent)” was ejected. You can remove it.") }
+                    catch { say("Couldn't eject “\(d.lastPathComponent)”: \(error.localizedDescription)") }
+                }
             }
         } catch is CancellationError {
             if umbrelJobStarted { await api.cancelSave(); umbrelJobStarted = false }
-            status = "Stopped. Songs already copied stay on the card."
+            status = "Stopped. Songs already copied stay on the cards."
         } catch {
             status = error.localizedDescription
             say(error.localizedDescription)
