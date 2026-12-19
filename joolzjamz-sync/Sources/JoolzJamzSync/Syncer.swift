@@ -162,7 +162,7 @@ final class Syncer: ObservableObject {
                 progress = Double(index + 1) / Double(playlists.count)
             }
             status = failed == 0 ? "Done. \(copied) songs copied." : "Done with \(failed) problem(s). See the list below."
-            if options.ejectWhenDone, let vol = try? dest.resourceValues(forKeys: [.volumeURL]).volume {
+            if options.ejectWhenDone, let vol = try? dest.resourceValues(forKeys: [.volumeURLKey]).volume {
                 do { try NSWorkspace.shared.unmountAndEjectDevice(at: vol); say("The card was ejected. You can remove it.") }
                 catch { say("Couldn't eject the card: \(error.localizedDescription)") }
             }
