@@ -50,7 +50,8 @@ struct LoginView: View {
                 TextField("Email", text: $model.email).textFieldStyle(.roundedBorder)
                 SecureField("Password", text: $password).textFieldStyle(.roundedBorder).onSubmit(go)
             }.frame(maxWidth: 380)
-            if !model.message.isEmpty { Text(model.message).foregroundStyle(.red).multilineTextAlignment(.center) }
+            Toggle("Remember my details (kept in the Mac's Keychain)", isOn: $model.remember).toggleStyle(.checkbox).font(.callout)
+            if !model.message.isEmpty { Text(model.message).foregroundStyle(.red).multilineTextAlignment(.center).textSelection(.enabled).frame(maxWidth: 460) }
             Button(action: go) { if model.busy { ProgressView().controlSize(.small) } else { Text("Sign in") } }
                 .keyboardShortcut(.defaultAction).disabled(model.busy || model.server.isEmpty || model.email.isEmpty || password.isEmpty)
         }.padding(30).frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -6,6 +6,7 @@ final class AppModel: ObservableObject {
     private let d = UserDefaults.standard
     @Published var server: String { didSet { d.set(server, forKey: "server") } }
     @Published var email: String { didSet { d.set(email, forKey: "email") } }
+    @Published var remember: Bool { didSet { d.set(remember, forKey: "remember"); if !remember { Keychain.delete("password") } } }
     @Published var token: String?
     @Published var playlists: [Playlist] = []
     @Published var selected: Set<String> { didSet { d.set(Array(selected), forKey: "selected") } }
@@ -21,6 +22,7 @@ final class AppModel: ObservableObject {
         server = d.string(forKey: "server") ?? ""
         email = d.string(forKey: "email") ?? ""
         selected = Set(d.stringArray(forKey: "selected") ?? [])
+        remember = d.object(forKey: "remember") as? Bool ?? true
         token = Keychain.get("token")
         dests = (d.stringArray(forKey: "dests") ?? (d.string(forKey: "dest").map { [$0] } ?? [])).map { URL(fileURLWithPath: $0) }
         refreshVolumes()
@@ -30,6 +32,7 @@ final class AppModel: ObservableObject {
             }
         }
         if token != nil { Task { await loadPlaylists() } }
+        else if remember, Keychain.get("password") != nil { Task { _ = await autoSignIn() } }
     }
 
     var signedIn: Bool { token != nil }
@@ -60,11 +63,24 @@ final class AppModel: ObservableObject {
         do {
             let t = try await JamzAPI.login(server: server, email: email.trimmingCharacters(in: .whitespaces).lowercased(), password: password)
             Keychain.set(t, for: "token"); token = t
+            if remember { Keychain.set(password, for: "password") } else { Keychain.delete("password") }
             await loadPlaylists()
         } catch { message = error.localizedDescription }
     }
 
-    func signOut() { Keychain.delete("token"); token = nil; playlists = [] }
+    /// Signs in again with the password kept in the Keychain (when "Remember my details" is on).
+    func autoSignIn() async -> Bool {
+        guard remember, let pw = Keychain.get("password"), !server.isEmpty, !email.isEmpty else { return false }
+        busy = true; defer { busy = false }
+        do {
+            let t = try await JamzAPI.login(server: server, email: email.trimmingCharacters(in: .whitespaces).lowercased(), password: pw)
+            Keychain.set(t, for: "token"); token = t; message = ""
+            return true
+        } catch { message = error.localizedDescription; return false }
+    }
+
+    /// Signing out on purpose also forgets the saved password.
+    func signOut(forget: Bool = true) { Keychain.delete("token"); if forget { Keychain.delete("password") }; token = nil; playlists = [] }
 
     func loadPlaylists() async {
         guard let token else { return }
@@ -73,7 +89,11 @@ final class AppModel: ObservableObject {
             playlists = try await JamzAPI(server: server, token: token).playlists()
             selected = selected.intersection(Set(playlists.map(\.id)))
             message = ""
-        } catch APIError.signedOut { signOut(); message = APIError.signedOut.localizedDescription }
+        } catch APIError.signedOut {
+            // The 90-day sign-in ran out: sign in again by itself when the details are saved.
+            signOut(forget: false)
+            if await autoSignIn() { await loadPlaylists() } else { message = APIError.signedOut.localizedDescription }
+        }
         catch { message = error.localizedDescription }
     }
 
