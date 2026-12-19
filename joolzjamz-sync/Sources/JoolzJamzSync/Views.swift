@@ -1,0 +1,120 @@
+import SwiftUI
+
+@main
+struct JoolzJamzSyncApp: App {
+    @StateObject private var model = AppModel()
+    var body: some Scene {
+        WindowGroup("JoolzJamz Sync") {
+            RootView()
+                .environmentObject(model)
+                .frame(minWidth: 560, minHeight: 640)
+                .onAppear { NSApplication.shared.setActivationPolicy(.regular); NSApplication.shared.activate(ignoringOtherApps: true) }
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View { model.signedIn ? AnyView(SyncView()) : AnyView(LoginView()) }
+}
+
+struct LoginView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var password = ""
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "music.note.list").font(.system(size: 44)).foregroundStyle(.tint)
+            Text("JoolzJamz Sync").font(.largeTitle.bold())
+            Text("Sign in with your JoolzApp account (admin).").foregroundStyle(.secondary)
+            VStack(spacing: 10) {
+                TextField("JoolzJamz address, e.g. https://joolzjamz.macaw-chroma.ts.net", text: $model.server).textFieldStyle(.roundedBorder)
+                TextField("Email", text: $model.email).textFieldStyle(.roundedBorder)
+                SecureField("Password", text: $password).textFieldStyle(.roundedBorder).onSubmit(go)
+            }.frame(maxWidth: 380)
+            if !model.message.isEmpty { Text(model.message).foregroundStyle(.red).multilineTextAlignment(.center) }
+            Button(action: go) { if model.busy { ProgressView().controlSize(.small) } else { Text("Sign in") } }
+                .keyboardShortcut(.defaultAction).disabled(model.busy || model.server.isEmpty || model.email.isEmpty || password.isEmpty)
+        }.padding(30).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    private func go() { let p = password; password = ""; Task { await model.signIn(password: p) } }
+}
+
+struct SyncView: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View { Inner(syncer: model.syncer) }
+
+    struct Inner: View {
+        @EnvironmentObject var model: AppModel
+        @ObservedObject var syncer: Syncer
+        var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Playlists").font(.title2.bold())
+                    Spacer()
+                    Button("Refresh") { Task { await model.loadPlaylists() } }.disabled(model.busy || syncer.running)
+                    Button("Sign out") { model.signOut() }.disabled(syncer.running)
+                }
+                if !model.message.isEmpty { Text(model.message).foregroundStyle(.red) }
+
+                HStack {
+                    Button("Select all") { model.selected = Set(model.playlists.map(\.id)) }
+                    Button("None") { model.selected = [] }
+                    Spacer()
+                    Text("\(model.selected.count) of \(model.playlists.count) chosen").foregroundStyle(.secondary)
+                }.font(.callout)
+
+                List(model.playlists) { p in
+                    Toggle(isOn: Binding(get: { model.selected.contains(p.id) }, set: { on in if on { model.selected.insert(p.id) } else { model.selected.remove(p.id) } })) {
+                        HStack {
+                            Text(p.name)
+                            Spacer()
+                            if let s = p.n_saved, let n = p.n_songs {
+                                Text("\(s)/\(n) on Umbrel").font(.caption).foregroundStyle(s == n ? Color.green : Color.orange)
+                            }
+                        }
+                    }
+                }.frame(minHeight: 180)
+
+                GroupBox("SD card") {
+                    HStack {
+                        Picker("Card", selection: Binding(get: { model.dest }, set: { model.dest = $0 })) {
+                            Text("Choose…").tag(URL?.none)
+                            ForEach(model.volumes, id: \.self) { Text($0.lastPathComponent).tag(URL?.some($0)) }
+                            if let d = model.dest, !model.volumes.contains(d) { Text(d.path).tag(URL?.some(d)) }
+                        }.labelsHidden()
+                        Button("Other folder…") { model.chooseFolder() }
+                        Button { model.refreshVolumes() } label: { Image(systemName: "arrow.clockwise") }.help("Look for cards again")
+                    }
+                    if let d = model.dest { Text(d.path).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                    else if model.volumes.isEmpty { Text("No SD card found. Put it in and it appears here.").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                }
+
+                DisclosureGroup("Options") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Save missing songs on the Umbrel first, then copy them", isOn: $model.options.downloadMissing)
+                        Picker("Quality of newly saved songs (mp3)", selection: $model.options.bitrate) {
+                            ForEach([128, 192, 256, 320], id: \.self) { Text("\($0) kbps").tag($0) }
+                        }.disabled(!model.options.downloadMissing)
+                        Toggle("Number songs in playlist order (001 - …)", isOn: $model.options.numberFiles)
+                        Toggle("Write a .m3u8 playlist file in each folder", isOn: $model.options.writeM3U)
+                        Toggle("Prefer mp3 when a song is saved in two formats", isOn: $model.options.preferMP3)
+                        Toggle("Remove songs from a playlist folder when they leave the playlist", isOn: $model.options.removeStale)
+                        Toggle("Eject the card when done", isOn: $model.options.ejectWhenDone)
+                    }.padding(.top, 4)
+                }
+
+                HStack {
+                    Button(syncer.running ? "Stop" : "Sync to card") { syncer.running ? syncer.cancel() : model.startSync() }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .disabled(!syncer.running && (model.selected.isEmpty || model.dest == nil))
+                    if syncer.running { ProgressView(value: syncer.progress).frame(maxWidth: .infinity) }
+                }
+                if !syncer.status.isEmpty { Text(syncer.status).font(.callout).lineLimit(2) }
+                if !syncer.log.isEmpty {
+                    ScrollView { VStack(alignment: .leading) { ForEach(Array(syncer.log.enumerated()), id: \.offset) { Text($0.element).font(.caption).frame(maxWidth: .infinity, alignment: .leading) } } }
+                        .frame(maxHeight: 110).padding(6).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }.padding(20)
+        }
+    }
+}
