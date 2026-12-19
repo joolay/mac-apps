@@ -16,7 +16,13 @@ jobs:
       - name: Build universal app (Apple Silicon + Intel)
         run: |
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then export VERSION="${GITHUB_REF_NAME#joolzjamz-sync-v}"; fi
-          ./build-app.sh
+          set +e
+          ./build-app.sh 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then
+            grep -E "error:" build.log | sort -u | head -25 | while IFS= read -r l; do echo "::error::${l//$'\n'/ }"; done
+            exit $rc
+          fi
       - name: Check it is universal
         run: lipo -info "JoolzJamz Sync.app/Contents/MacOS/JoolzJamzSync"
       - name: Zip the app
