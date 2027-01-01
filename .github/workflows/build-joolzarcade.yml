@@ -39,6 +39,13 @@ jobs:
             exit 1
           fi
           cat test.log
+      - name: Set up the firmware tool
+        run: |
+          if ! arch -x86_64 JoolzArcade.app/Contents/MacOS/JoolzArcade --firmwaretest > fw.log 2>&1; then
+            tail -8 fw.log | while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          fi
+          cat fw.log
       - name: Open the Games screen
         run: |
           if ! arch -x86_64 JoolzArcade.app/Contents/MacOS/JoolzArcade --uitest > ui.log 2>&1; then

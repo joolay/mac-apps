@@ -72,6 +72,31 @@ enum SelfTest {
         }
     }
 
+    /// Sets the firmware tool up for real and checks the backup and restore bookkeeping. No console needed.
+    static func firmware() -> Never {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            do {
+                try await Firmware.setUp(say: { print($0) })
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ja fw \(UUID().uuidString)")
+                try FileManager.default.createDirectory(at: folder.appendingPathComponent("partitions"), withIntermediateDirectories: true)
+                _ = try Firmware.run(["multi", "--help"], in: folder, progress: { _ in }, say: { _ in }, stop: { false })
+                try Data(count: 4096).write(to: folder.appendingPathComponent("flash.bin"))
+                try Data(count: 100).write(to: folder.appendingPathComponent("partitions/android.bin"))
+                try Data(count: 10).write(to: folder.appendingPathComponent("partitions/preloader.bin"))
+                if (try? Firmware.check(folder, log: "with flash size 0x2000")) != nil { throw ArcadeError("a short backup passed") }
+                try Firmware.check(folder, log: "Dumping sector 0/addr 0x0 with flash size 0x1000 as flash.bin.")
+                let args = try Firmware.restoreArguments(folder)
+                if args != ["w", "android", "partitions/android.bin"] { throw ArcadeError("restore would write \(args)") }
+                try Data(count: 99).write(to: folder.appendingPathComponent("partitions/android.bin"))
+                if (try? Firmware.restoreArguments(folder)) != nil { throw ArcadeError("a changed backup would be restored") }
+                if Firmware.percent("Progress: |##| 12.5% Read 45.0% x") != 0.45 { throw ArcadeError("progress") }
+                print("FIRMWARE OK"); exit(0)
+            } catch { print("error: \(error.localizedDescription)"); exit(1) }
+        }
+        done.wait(); exit(1)
+    }
+
     static func run() -> Never {
         do {
             let fm = FileManager.default

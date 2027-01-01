@@ -400,6 +400,63 @@ final class Model: ObservableObject {
         }
     }
 
+    // MARK: Firmware
+
+    var firmwareBackups: [URL] {
+        let folder = library.appendingPathComponent("Firmware backups")
+        let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        return found.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    private nonisolated func say(_ text: String) { Task { @MainActor in self.message = text } }
+    private nonisolated func fraction(_ f: Double) { Task { @MainActor in self.progress = f } }
+
+    func backUpFirmware() {
+        let folder = library.appendingPathComponent("Firmware backups/\(Self.stamp())"), stop = stopFlag
+        job("Preparing the firmware backup…") {
+            try await Firmware.setUp(say: self.say)
+            let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Reading the console's memory")
+            defer { ProcessInfo.processInfo.endActivity(awake) }
+            try await Self.background {
+                try FileManager.default.createDirectory(at: folder.appendingPathComponent("partitions"), withIntermediateDirectories: true)
+                self.say("Now: switch the console fully off, unplug it, then plug its cable into the Mac. Don't press anything.")
+                // One connection for everything. The names are relative because the tool splits on spaces.
+                let log = try Firmware.run(["multi", "printgpt;rl partitions;rf flash.bin"], in: folder,
+                                           progress: self.fraction, say: self.say, stop: { stop.stop })
+                self.say("Checking the backup…")
+                try Firmware.check(folder, log: log)
+            }
+            self.note("Firmware backup finished and checked. Unplug the console before switching it on.")
+        }
+    }
+
+    func restoreFirmware(_ backup: URL) {
+        let stop = stopFlag
+        job("Preparing to restore Android…") {
+            try await Firmware.setUp(say: self.say)
+            let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Writing the console's memory")
+            defer { ProcessInfo.processInfo.endActivity(awake) }
+            try await Self.background {
+                let args = try Firmware.restoreArguments(backup)
+                self.say("Now: switch the console fully off, unplug it, then plug its cable into the Mac. Don't unplug until this says it finished.")
+                let log = try Firmware.run(args, in: backup, progress: self.fraction, say: self.say, stop: { stop.stop })
+                let wrote = log.components(separatedBy: "Wrote partitions/").count - 1
+                guard wrote == args[1].split(separator: ",").count, !log.contains("Failed to write") else {
+                    throw ArcadeError("The restore didn't finish. Don't switch the console on; run it again, and send Claude the firmware log.")
+                }
+            }
+            self.note("Android restored from \(backup.lastPathComponent). Unplug the console and switch it on.")
+        }
+    }
+
+    func copyFirmwareLog() {
+        let logs = firmwareBackups.map { $0.appendingPathComponent("firmware-log.txt") }
+        guard let text = logs.compactMap({ try? String(contentsOf: $0, encoding: .utf8) }).first else { note("There is no firmware log yet."); return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(String(text.suffix(20000)), forType: .string)
+        note("Firmware log copied.")
+    }
+
     // MARK: Console
 
     func installADB() {

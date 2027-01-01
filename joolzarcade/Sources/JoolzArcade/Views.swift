@@ -212,6 +212,8 @@ struct BackupsView: View {
     @State private var chosen: URL?
     @State private var chosenCard: URL?
     @State private var chosenConsole: URL?
+    @State private var chosenFirmware: URL?
+    @State private var confirmFirmware = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -219,11 +221,24 @@ struct BackupsView: View {
                 Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected)
                 Button("Back up whole card") { model.backUpCard() }.disabled(!model.isCard)
                 Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady)
+                Button("Back up firmware…") { confirmFirmware = true }
                 Button("Show in Finder") { NSWorkspace.shared.open(model.library) }
             }
             .disabled(model.busy)
             if !model.connected { Text("Open the card or console on the Console page to back up or restore.").foregroundStyle(.orange) }
             List {
+                Section("Firmware (the console's whole internal memory)") {
+                    if model.firmwareBackups.isEmpty { Text("None yet. Make one before changing anything inside the console.").foregroundStyle(.secondary) }
+                    ForEach(model.firmwareBackups, id: \.self) { url in
+                        HStack {
+                            Text(url.lastPathComponent)
+                            if !Firmware.complete(url) { Text("not finished").foregroundStyle(.orange) }
+                            Spacer()
+                            Button("Restore Android…") { chosenFirmware = url }.disabled(!Firmware.complete(url) || model.busy)
+                        }
+                    }
+                    Button("Copy firmware log") { model.copyFirmwareLog() }.disabled(model.firmwareBackups.isEmpty)
+                }
                 Section("Game list backups") {
                     if model.backups.isEmpty { Text("None yet. One is made as soon as you open the card.").foregroundStyle(.secondary) }
                     ForEach(model.backups, id: \.self) { url in
@@ -264,6 +279,16 @@ struct BackupsView: View {
             }
         }
         .padding()
+        .confirmationDialog("Back up the console's firmware?", isPresented: $confirmFirmware) {
+            Button("Start") { model.backUpFirmware() }
+        } message: {
+            Text("This only reads from the console. The first time, it downloads the mtkclient tool. When asked, switch the console off, unplug it, then plug it in. It can take a long while and needs several gigabytes free.")
+        }
+        .confirmationDialog("Write this firmware back to the console?", isPresented: Binding(get: { chosenFirmware != nil }, set: { if !$0 { chosenFirmware = nil } }), presenting: chosenFirmware) { url in
+            Button("Overwrite the console's Android", role: .destructive) { model.restoreFirmware(url) }
+        } message: { _ in
+            Text("Only for a console that no longer starts properly. This overwrites Android, its apps and its settings with the backup's. An interrupted write can leave the console unusable until it is restored again.")
+        }
         .confirmationDialog("Restore this game list?", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }), presenting: chosen) { url in
             Button("Restore") { model.restore(url) }
         }
