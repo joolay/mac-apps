@@ -16,6 +16,8 @@ final class Model: ObservableObject {
     @Published var progress: Double?
     @Published var inLibrary: Set<String> = []
     @Published var details: [String: Details] = [:]
+    @Published var artVersion = 0
+    var artStamp: String { "\(inLibrary.count) \(artVersion)" }
     private let stopFlag = StopFlag()
     @Published var library: URL
     @Published var wifiAddress: String { didSet { UserDefaults.standard.set(wifiAddress, forKey: "wifiAddress") } }
@@ -108,6 +110,7 @@ final class Model: ObservableObject {
         store = s; source = s.title; games = list; loadedHash = digest
         removals = []; additions = []
         Artwork.clear()
+        artVersion += 1
         // Keep a copy of every catalogue as first seen, so there is always something to go back to.
         let lib = library
         let saved = try await Self.background { () -> Bool in
@@ -211,6 +214,7 @@ final class Model: ObservableObject {
             let r = try await Scraper.run(chosen, console: ps202, library: lib, card: card, writeCard: writeCard,
                                           progress: self.report, stop: { stop.stop })
             Artwork.clear()
+        artVersion += 1
             self.refreshLibrary()
             self.note((stop.stop ? "Stopped. " : "") + "Found \(r.pictures) pictures and details for \(r.details) games. \(r.notFound) had no match." +
                       (r.failed > 0 ? " \(r.failed) pictures didn't download or save." : ""))

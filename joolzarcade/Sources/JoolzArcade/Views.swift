@@ -111,6 +111,7 @@ struct GamesView: View {
 
     var body: some View {
         let rows = shown
+        let stamp = model.artStamp
         VStack(spacing: 8) {
             HStack {
                 Picker("System", selection: $system) {
@@ -125,7 +126,7 @@ struct GamesView: View {
             Table(rows, selection: $selection) {
                 TableColumn("") { g in Image(systemName: model.removals.contains(g.id) ? "trash.fill" : "circle.fill")
                     .foregroundStyle(model.removals.contains(g.id) ? Color.red : Color.clear) }.width(22)
-                TableColumn("Art") { g in Thumbnail(game: g, size: 36) }.width(40)
+                TableColumn("Art") { g in Thumbnail(model: model, refresh: stamp, game: g, size: 36) }.width(40)
                 TableColumn("In library") { g in Text(model.inLibrary.contains(g.path) ? "✓" : "") }.width(70)
                 TableColumn("Name", value: \.name)
                 TableColumn("System", value: \.system).width(100)
