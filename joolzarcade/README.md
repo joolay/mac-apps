@@ -1,0 +1,14 @@
+# JoolzArcade
+
+Native Intel Mac app that manages the game catalogue of retro handhelds. No games, BIOS files or card data belong in this repository.
+
+## 0.1: Android R36S clone (board PS202)
+
+1. Open the catalogue: the SD card in the Mac, or the console over USB or Wi-Fi.
+2. Mark games to remove, add game files, then save. The old catalogue is backed up first.
+3. Put the card in the console, connect it and press "Reload menu on console".
+
+How the reload works: when the card holds `gameconsole.db.state`, the menu app (`com.xugame.gameconsoleMenu`) imports
+the card's `gameconsole.db` if it has no catalogue of its own. Reload clears that app's data and starts it again.
+
+Next: play games on the Mac with RetroArch, then the y3506 R36S clone and the GameStick 4K Lite.

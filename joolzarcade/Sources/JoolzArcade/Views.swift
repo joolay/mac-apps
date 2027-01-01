@@ -1,0 +1,210 @@
+import SwiftUI
+
+enum Page: String, CaseIterable, Identifiable {
+    case console = "Console", games = "Games", changes = "Changes", backups = "Backups", settings = "Settings"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .console: return "gamecontroller"
+        case .games: return "square.grid.2x2"
+        case .changes: return "checklist"
+        case .backups: return "clock.arrow.circlepath"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+struct ContentView: View {
+    @EnvironmentObject var model: Model
+    @EnvironmentObject var updater: Updater
+    @State private var page: Page = .console
+
+    var body: some View {
+        NavigationSplitView {
+            List(Page.allCases, selection: Binding(get: { page }, set: { page = $0 ?? .console })) { p in
+                Label(p == .changes && model.pending > 0 ? "\(p.rawValue) (\(model.pending))" : p.rawValue, systemImage: p.icon).tag(p)
+            }
+            .navigationSplitViewColumnWidth(180)
+        } detail: {
+            VStack(spacing: 0) {
+                Group {
+                    switch page {
+                    case .console: ConsoleView()
+                    case .games: GamesView()
+                    case .changes: ChangesView()
+                    case .backups: BackupsView()
+                    case .settings: SettingsView()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Divider()
+                HStack {
+                    if model.busy { ProgressView().controlSize(.small) }
+                    Text(updater.status.isEmpty ? model.message : updater.status).lineLimit(2).textSelection(.enabled)
+                    Spacer()
+                    Text(model.source).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .padding(10)
+            }
+        }
+        .frame(minWidth: 900, minHeight: 560)
+    }
+}
+
+struct ConsoleView: View {
+    @EnvironmentObject var model: Model
+    @State private var confirmReload = false
+
+    var body: some View {
+        Form {
+            Section("1. Open the catalogue") {
+                Button("Card in my Mac…") { model.chooseCard() }
+                Button("Card in the console (USB)") { model.connectConsole() }.disabled(!model.adbReady)
+                HStack {
+                    TextField("Console Wi-Fi address", text: $model.wifiAddress)
+                    Button("Connect over Wi-Fi") { model.connectWifi() }.disabled(!model.adbReady)
+                }
+            }
+            Section("2. Make changes") {
+                Text("Mark games in Games, then save them in Changes. A backup is taken first.")
+            }
+            Section("3. Reload the console") {
+                Text("With the card in the console and the console connected, this makes its menu read the new list.")
+                Button("Reload menu on console") { confirmReload = true }.disabled(!model.adbReady)
+                if model.needsReload { Text("Your changes are on the card but the menu hasn't reloaded yet.").foregroundStyle(.orange) }
+            }
+            Section("Tools") {
+                if model.adbReady {
+                    Button("Switch on Wi-Fi control (cable plugged in)") { model.enableWifi() }
+                } else {
+                    Button("Install adb (Google platform-tools)") { model.installADB() }
+                    Text("Needed to talk to the console. Downloading it accepts Google's Android SDK terms.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .disabled(model.busy)
+        .confirmationDialog("Reload the console's menu?", isPresented: $confirmReload) {
+            Button("Reset menu and reload", role: .destructive) { model.reloadMenu() }
+        } message: {
+            Text("This clears the menu app's data: favourites, play history and menu settings such as language and theme are reset. Game files and saves on the card are not touched.")
+        }
+    }
+}
+
+struct GamesView: View {
+    @EnvironmentObject var model: Model
+    @State private var search = ""
+    @State private var system = "All"
+    @State private var selection: Set<Int> = []
+
+    private var shown: [Game] {
+        model.games.filter {
+            (system == "All" || $0.system == system) &&
+            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.chinese.contains(search) || $0.path.localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    var body: some View {
+        let rows = shown
+        VStack(spacing: 8) {
+            HStack {
+                Picker("System", selection: $system) {
+                    Text("All").tag("All")
+                    ForEach(model.systems, id: \.self) { Text($0).tag($0) }
+                }
+                .frame(width: 200)
+                TextField("Search", text: $search)
+                Text("\(rows.count) games")
+            }
+            Table(rows, selection: $selection) {
+                TableColumn("") { g in Image(systemName: model.removals.contains(g.id) ? "trash.fill" : "circle.fill")
+                    .foregroundStyle(model.removals.contains(g.id) ? Color.red : Color.clear) }.width(22)
+                TableColumn("Name", value: \.name)
+                TableColumn("System", value: \.system).width(100)
+                TableColumn("Chinese name", value: \.chinese)
+                TableColumn("File", value: \.path)
+            }
+            HStack {
+                Button("Mark for removal") { model.removals.formUnion(selection) }.disabled(selection.isEmpty)
+                Button("Keep") { model.removals.subtract(selection) }.disabled(selection.isEmpty)
+                Spacer()
+                Button("Add games to \(system == "All" ? "…" : system)") { model.addFiles(system: system) }.disabled(system == "All")
+            }
+        }
+        .padding()
+        .disabled(model.busy || !model.connected)
+    }
+}
+
+struct ChangesView: View {
+    @EnvironmentObject var model: Model
+    @State private var removeFiles = false
+    @State private var confirm = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            List {
+                Section("To remove (\(model.removals.count))") {
+                    ForEach(model.games.filter { model.removals.contains($0.id) }) { g in
+                        HStack { Text("\(g.system) · \(g.name)"); Spacer(); Button("Keep") { model.removals.remove(g.id) } }
+                    }
+                }
+                Section("To add (\(model.additions.count))") {
+                    ForEach(model.additions) { a in
+                        HStack { Text("\(a.system) · \(a.name)"); Spacer(); Button("Cancel") { model.additions.removeAll { $0.id == a.id } } }
+                    }
+                }
+            }
+            Toggle("Also take the removed games' files off the card (a copy is kept in your library)", isOn: $removeFiles)
+            Button("Save changes…") { confirm = true }.disabled(model.pending == 0 || model.busy)
+        }
+        .padding()
+        .confirmationDialog("Save \(model.removals.count) removals and \(model.additions.count) additions?", isPresented: $confirm) {
+            Button("Back up and save") { model.apply(removeFiles: removeFiles) }
+        }
+    }
+}
+
+struct BackupsView: View {
+    @EnvironmentObject var model: Model
+    @State private var chosen: URL?
+
+    var body: some View {
+        List(model.backups, id: \.self) { url in
+            HStack {
+                Text(url.deletingPathExtension().lastPathComponent)
+                Spacer()
+                Button("Restore…") { chosen = url }.disabled(!model.connected || model.busy)
+            }
+        }
+        .confirmationDialog("Restore this catalogue?", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }), presenting: chosen) { url in
+            Button("Restore") { model.restore(url) }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var model: Model
+    @EnvironmentObject var updater: Updater
+
+    var body: some View {
+        Form {
+            Section("Library") {
+                Text(model.library.path).textSelection(.enabled)
+                Button("Move library…") { model.moveLibrary() }.disabled(model.busy)
+                Button("Show in Finder") { NSWorkspace.shared.open(model.library) }
+            }
+            Section("App") {
+                Text("Version \(updater.current)")
+                Button("Check for updates") { Task { await updater.check(manual: true) } }
+                Button("Copy activity log (paste it to Claude)") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(model.log.joined(separator: "\n"), forType: .string)
+                }
+                Button("Copy last crash report (paste it to Claude)") { CrashReports.copyLatest() }.disabled(CrashReports.latest() == nil)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
