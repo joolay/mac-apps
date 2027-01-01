@@ -43,12 +43,30 @@ enum SelfTest {
             precondition(fm.contentsEqual(atPath: db.path, andPath: root.appendingPathComponent("gameconsole.db").path), "catalogue not restored")
             let listed = try Catalog.load(db).filter { $0.name == "It's new" }
             let lib = dir.appendingPathComponent("library")
-            let copied = try Vault.copyToLibrary(listed, from: card, into: lib, progress: { _, _ in }, stop: { false })
+            let copied = try Vault.copyToLibrary(listed, from: card, console: "a", into: lib, progress: { _, _ in }, stop: { false })
             precondition(copied.copied == 1 && copied.missing == 0, "library copy failed")
             try card.delete("roms/nes/It's new.zip")
-            let returned = try Vault.replaceMissing(listed, on: card, from: [lib])
+            let returned = try Vault.replaceMissing(listed, on: card, console: "a", library: lib, folders: [])
             precondition(returned == 1, "file not returned from library")
             precondition(card.exists("roms/nes/It's new.zip"), "file still missing")
+
+            // A second console: same contents under another name, and other contents under the same name.
+            let other = CardStore(root: dir.appendingPathComponent("card2"))
+            let one = listed[0]
+            let twin = Game(id: 90, system: "nes", name: "t", chinese: "", path: "roms/nes/renamed.zip", typeID: 11, runner: "nes")
+            let x = dir.appendingPathComponent("x"), y = dir.appendingPathComponent("y")
+            try Data("x".utf8).write(to: x)
+            try Data("different".utf8).write(to: y)
+            try other.put(x, to: twin.path)
+            try other.put(y, to: one.path)
+            let second = try Vault.copyToLibrary([twin, one], from: other, console: "b", into: lib, progress: { _, _ in }, stop: { false })
+            precondition(second.duplicates == 1 && second.renamed == 1 && second.copied == 1, "duplicates: \(second)")
+            precondition(fm.contentsEqual(atPath: lib.appendingPathComponent(one.path).path, andPath: x.path), "first game was overwritten")
+            let known = Vault.index(lib)
+            precondition(known[Vault.key("b", one.path)] == "roms/nes/It's new (2).zip", "wrong mapping")
+            precondition(known[Vault.key("b", twin.path)] == one.path, "duplicate not linked")
+            let again = try Vault.copyToLibrary([twin, one], from: other, console: "b", into: lib, progress: { _, _ in }, stop: { false })
+            precondition(again.already == 2 && again.copied == 0, "copied twice: \(again)")
             print("SELFTEST OK")
             exit(0)
         } catch {

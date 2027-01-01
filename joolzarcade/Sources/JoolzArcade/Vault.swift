@@ -69,42 +69,107 @@ enum Vault {
         return restored
     }
 
-    static func artwork(_ g: Game) -> String {
-        let file = ((g.path as NSString).lastPathComponent as NSString).deletingPathExtension
-        return "roms/\(g.system)/images/\(file).png"
+    static func artwork(system: String, path: String) -> String {
+        let file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        return "roms/\(system)/images/\(file).png"
+    }
+    static func artwork(_ g: Game) -> String { artwork(system: g.system, path: g.path) }
+
+    // MARK: The library
+    // One copy of each game's contents is kept. library.json remembers which library file belongs to each
+    // console's path, so games from different consoles never overwrite each other.
+
+    static func index(_ folder: URL) -> [String: String] {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("library.json")) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
     }
 
+    static func key(_ console: String, _ path: String) -> String { "\(console)/\(path)" }
+
+    /// The library file that holds this console's game, if there is one.
+    static func libraryPath(_ g: Game, console: String, in folder: URL, index: [String: String]) -> String? {
+        guard let rel = index[key(console, g.path)], fm.fileExists(atPath: folder.appendingPathComponent(rel).path) else { return nil }
+        return rel
+    }
+
+    /// A file of the same system with exactly the same contents, whatever its name.
+    static func twin(of file: URL, in systemFolder: URL) -> URL? {
+        guard let wanted = size(file), let names = try? fm.contentsOfDirectory(atPath: systemFolder.path) else { return nil }
+        return names.sorted().filter { !$0.hasPrefix(".") && !$0.hasSuffix(".part") }
+            .map { systemFolder.appendingPathComponent($0) }
+            .first { $0 != file && size($0) == wanted && fm.contentsEqual(atPath: $0.path, andPath: file.path) }
+    }
+
+    /// "x.zip", then "x (2).zip" and so on: the first name not taken.
+    static func freeName(_ url: URL) -> URL {
+        var result = url, n = 2
+        let base = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
+        while fm.fileExists(atPath: result.path) {
+            result = url.deletingLastPathComponent().appendingPathComponent(ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)")
+            n += 1
+        }
+        return result
+    }
+
+    struct CopyResult { var copied = 0, already = 0, duplicates = 0, renamed = 0, missing = 0 }
+
     /// Copies games and their artwork from the card or console into the library. The source is not changed.
-    static func copyToLibrary(_ games: [Game], from store: Store, into folder: URL, progress: Progress, stop: () -> Bool) throws -> (copied: Int, missing: Int) {
-        var copied = 0, missing = 0
+    static func copyToLibrary(_ games: [Game], from store: Store, console: String, into folder: URL,
+                              progress: Progress, stop: () -> Bool) throws -> CopyResult {
+        var result = CopyResult(), known = index(folder)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        func save() throws { try JSONEncoder().encode(known).write(to: folder.appendingPathComponent("library.json"), options: .atomic) }
+        defer { try? save() }
         for (i, g) in games.enumerated() {
             if stop() { break }
-            let to = folder.appendingPathComponent(g.path)
-            if !fm.fileExists(atPath: to.path) {
-                if try store.exists(g.path) {
-                    try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    let temp = to.appendingPathExtension("part")
-                    try store.get(g.path, to: temp)
+            defer { progress(i + 1, games.count) }
+            var rel = libraryPath(g, console: console, in: folder, index: known)
+            // In a card reader we can cheaply notice that the file on the card has since changed.
+            if let have = rel, let card = store as? CardStore, card.exists(g.path),
+               size(card.root.appendingPathComponent(g.path)) != size(folder.appendingPathComponent(have)) { rel = nil }
+            if rel != nil {
+                result.already += 1
+            } else {
+                guard try store.exists(g.path) else { result.missing += 1; continue }
+                var to = folder.appendingPathComponent(g.path)
+                let systemFolder = to.deletingLastPathComponent()
+                try fm.createDirectory(at: systemFolder, withIntermediateDirectories: true)
+                let temp = to.appendingPathExtension("part")
+                try? fm.removeItem(at: temp)
+                try store.get(g.path, to: temp)
+                if fm.fileExists(atPath: to.path) && fm.contentsEqual(atPath: to.path, andPath: temp.path) {
+                    try fm.removeItem(at: temp); result.already += 1
+                } else if let same = twin(of: temp, in: systemFolder) {
+                    try fm.removeItem(at: temp); to = same; result.duplicates += 1
+                } else {
+                    if fm.fileExists(atPath: to.path) { to = freeName(to); result.renamed += 1 }
                     try fm.moveItem(at: temp, to: to)
-                    copied += 1
-                } else { missing += 1 }
+                    result.copied += 1
+                }
+                rel = (g.path as NSString).deletingLastPathComponent + "/" + to.lastPathComponent
+                known[key(console, g.path)] = rel
+                if i % 50 == 0 { try save() }
             }
-            let art = artwork(g), artTo = folder.appendingPathComponent(art)
+            // Artwork follows the library file's name and is never overwritten.
+            let art = artwork(g), artTo = folder.appendingPathComponent(artwork(system: g.system, path: rel!))
             if !fm.fileExists(atPath: artTo.path), try store.exists(art) {
                 try fm.createDirectory(at: artTo.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try store.get(art, to: artTo)
             }
-            progress(i + 1, games.count)
         }
-        return (copied, missing)
+        return result
     }
 
     /// Returns files that the catalogue lists but the card has lost, from copies kept on the Mac.
-    static func replaceMissing(_ games: [Game], on store: Store, from folders: [URL]) throws -> Int {
+    static func replaceMissing(_ games: [Game], on store: Store, console: String, library: URL, folders: [URL]) throws -> Int {
         var count = 0
+        let known = index(library)
         for g in games {
-            for rel in [g.path, artwork(g)] {
-                guard let source = folders.map({ $0.appendingPathComponent(rel) }).first(where: { fm.fileExists(atPath: $0.path) }) else { continue }
+            let mapped = libraryPath(g, console: console, in: library, index: known)
+            for (rel, own) in [(g.path, mapped), (artwork(g), mapped.map { artwork(system: g.system, path: $0) })] {
+                var sources = folders.map { $0.appendingPathComponent(rel) }
+                if let own { sources.insert(library.appendingPathComponent(own), at: 0) }
+                guard let source = sources.first(where: { fm.fileExists(atPath: $0.path) }) else { continue }
                 if try !store.exists(rel) { try store.put(source, to: rel); count += 1 }
             }
         }
