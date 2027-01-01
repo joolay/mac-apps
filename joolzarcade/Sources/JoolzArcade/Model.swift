@@ -413,12 +413,14 @@ final class Model: ObservableObject {
             let address = try await Self.background { () -> String in
                 let serial = try adb.console()
                 if serial.contains(":") { return serial }
-                var ip = try adb.run(["-s", serial, "shell", "getprop", "dhcp.wlan0.ipaddress"])
-                guard !ip.isEmpty else { throw ArcadeError("Connect the console to your Wi-Fi first.") }
-                ip += ":5555"
+                // netcfg shows the address the console has right now (a saved DHCP property can be out of date).
+                let net = try adb.run(["-s", serial, "shell", "netcfg"])
+                guard let bare = Self.wifiIP(net) else { throw ArcadeError("The console isn't on Wi-Fi right now. Connect it to your Wi-Fi and try again.") }
                 _ = try adb.run(["-s", serial, "tcpip", "5555"])
-                Thread.sleep(forTimeInterval: 3)
-                _ = try adb.run(["connect", ip])
+                try Self.reach(bare, 5555)
+                let ip = bare + ":5555"
+                let reply = try adb.run(["connect", ip])
+                guard reply.contains("connected") else { throw ArcadeError(reply) }
                 return ip
             }
             self.wifiAddress = address
@@ -537,11 +539,36 @@ final class Model: ObservableObject {
         }
     }
 
+    /// The console's Wi-Fi address from Android's `netcfg` listing.
+    nonisolated static func wifiIP(_ netcfg: String) -> String? {
+        for line in netcfg.split(whereSeparator: \.isNewline) {
+            let f = line.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard f.count > 2, f[0] == "wlan0", f[1] == "UP" else { continue }
+            let ip = String(f[2].prefix { $0 != "/" })
+            if ip != "0.0.0.0" { return ip }
+        }
+        return nil
+    }
+
+    /// Fails within seconds, with the likely reasons, instead of waiting for adb's long timeout.
+    nonisolated private static func reach(_ ip: String, _ port: Int) throws {
+        for attempt in 1...3 {
+            if try shell("/usr/bin/nc", ["-z", "-G", "3", ip, String(port)]).code == 0 { return }
+            if attempt < 3 { Thread.sleep(forTimeInterval: 1) }
+        }
+        let mine = Host.current().addresses.filter { $0.contains(".") && !$0.hasPrefix("127.") }.joined(separator: ", ")
+        throw ArcadeError("Your Mac can't reach the console at \(ip). Your Mac's address: \(mine). Check they're on the same network, Local Network is allowed for JoolzArcade, and Tailscale isn't using an exit node. The USB cable still works.")
+    }
+
     func connectWifi() {
         guard let adb = ADB.find(), !wifiAddress.isEmpty else { note("Enter the console's address first."); return }
         let address = wifiAddress.contains(":") ? wifiAddress : wifiAddress + ":5555"
         job("Connecting to \(address)…") {
-            let reply = try await Self.background { try adb.run(["connect", address]) }
+            let reply = try await Self.background { () -> String in
+                let parts = address.split(separator: ":")
+                try Self.reach(String(parts[0]), Int(parts.last ?? "") ?? 5555)
+                return try adb.run(["connect", address])
+            }
             guard reply.contains("connected") else { throw ArcadeError("\(reply). If the console restarted, plug it in once and switch Wi-Fi control on again.") }
             try await self.load(AdbStore(adb: adb, serial: address))
         }
