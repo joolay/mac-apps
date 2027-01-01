@@ -78,6 +78,7 @@ struct ConsoleView: View {
             }
             Section("Tools") {
                 if model.adbReady {
+                    Button("Test Bluetooth") { model.testBluetooth() }
                     Button("Switch on Wi-Fi control (cable plugged in)") { model.enableWifi() }
                 } else {
                     Button("Install adb (Google platform-tools)") { model.installADB() }

@@ -367,6 +367,30 @@ final class Model: ObservableObject {
         }
     }
 
+    /// Asks the console to switch Bluetooth on, then reports what its radio says.
+    func testBluetooth() {
+        guard let adb = ADB.find() else { note("Install adb first."); return }
+        job("Testing Bluetooth. If the console asks, choose Yes or Allow…") {
+            let result = try await Self.background { () -> String in
+                let s = AdbStore(adb: adb, serial: try adb.console())
+                _ = try s.sh("am start -a android.bluetooth.adapter.action.REQUEST_ENABLE")
+                var status = ""
+                for _ in 0..<15 {
+                    Thread.sleep(forTimeInterval: 2)
+                    status = try s.sh("dumpsys bluetooth_manager")
+                    if status.contains("enabled: true") { break }
+                }
+                _ = try s.sh("am start -a android.settings.BLUETOOTH_SETTINGS")
+                let lines = status.split(separator: "\n").prefix(8).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " | ")
+                if status.contains("enabled: true") {
+                    return "Bluetooth switched on, so the console has a working radio. Its Bluetooth screen is open: put a speaker or phone in pairing mode and see if it appears. (\(lines))"
+                }
+                return "Bluetooth didn't switch on. Either the request wasn't accepted on the console or there is no radio. (\(lines))"
+            }
+            self.note(result)
+        }
+    }
+
     func connectWifi() {
         guard let adb = ADB.find(), !wifiAddress.isEmpty else { note("Enter the console's address first."); return }
         let address = wifiAddress.contains(":") ? wifiAddress : wifiAddress + ":5555"
