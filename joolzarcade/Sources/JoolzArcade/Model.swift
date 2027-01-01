@@ -217,10 +217,12 @@ final class Model: ObservableObject {
         job("Asking the console to re-read its card…") {
             let imported = try await Self.background { () -> Bool in
                 let s = AdbStore(adb: adb, serial: try adb.console())
-                guard try s.exists("gameconsole.db"), try s.exists("gameconsole.db.state") else {
-                    throw ArcadeError("The console's card isn't ready. Put the edited card back in the console and restart it. If it already is, apply a change or restore a backup first.")
-                }
-                _ = try s.sh("am force-stop \(ADB.menuApp)")
+                guard try s.exists("gameconsole.db") else { throw ArcadeError("The console can't see a catalogue on its card. Put the edited card in the console first.") }
+                // The menu deletes this marker every time it opens, so write it again just before the reset.
+                // No force-stop first: the home screen would restart at once and use the marker up.
+                let flag = Self.temp()
+                try Data().write(to: flag)
+                try s.put(flag, to: "gameconsole.db.state")
                 let cleared = try s.sh("pm clear \(ADB.menuApp)")
                 guard cleared.contains("Success") else { throw ArcadeError("The console refused to reset its menu: \(cleared)") }
                 _ = try s.sh("am start -n \(ADB.menuActivity)")
