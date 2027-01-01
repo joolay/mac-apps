@@ -36,7 +36,10 @@ enum Artwork {
             let rel = Vault.artwork(game)
             let own = index(library)[Vault.key(ps202, game.path)].map { Vault.artwork(system: game.system, path: $0) }
             if let own, let image = load(library.appendingPathComponent(own), size: size) { return image }
-            if let card = store as? CardStore { return load(card.root.appendingPathComponent(rel), size: size) }
+            // Pictures the scraper saved for games that aren't copied into the library yet.
+            if let card = store as? CardStore, let image = load(card.root.appendingPathComponent(rel), size: size) { return image }
+            if let image = load(library.appendingPathComponent(rel), size: size) { return image }
+            if store is CardStore { return nil }
             guard fetch, let store else { return nil }
             let local = FileManager.default.temporaryDirectory.appendingPathComponent("ja-art-\(game.system)-\((rel as NSString).lastPathComponent)")
             if let image = load(local, size: size) { return image }
@@ -62,7 +65,7 @@ struct Thumbnail: View {
             }
         }
         .frame(width: size, height: size)
-        .task(id: "\(game.id) \(game.path) \(model.inLibrary.count)") {
+        .task(id: "\(game.id) \(game.path) \(model.inLibrary.count) \(model.message)") {
             image = nil
             image = await model.artwork(game, size: Int(size * 2), fetch: fetch)
         }
@@ -70,6 +73,7 @@ struct Thumbnail: View {
 }
 
 struct PreviewPanel: View {
+    @EnvironmentObject var model: Model
     let game: Game?
 
     var body: some View {
@@ -79,6 +83,13 @@ struct PreviewPanel: View {
                 Text(game.name).font(.headline).multilineTextAlignment(.center)
                 Text(game.chinese).foregroundStyle(.secondary)
                 Text(game.system)
+                if let d = model.details[Vault.key(ps202, game.path)] {
+                    VStack(spacing: 2) {
+                        Text([d.year, d.developer, d.genre].compactMap { $0 }.joined(separator: " · "))
+                        Text("Matched as \(d.match)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.center)
+                }
                 Text((game.path as NSString).lastPathComponent).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             } else {
                 Text("Select a game to see its artwork.").foregroundStyle(.secondary)

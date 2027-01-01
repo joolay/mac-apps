@@ -15,6 +15,7 @@ final class Model: ObservableObject {
     @Published var needsReload = false
     @Published var progress: Double?
     @Published var inLibrary: Set<String> = []
+    @Published var details: [String: Details] = [:]
     private let stopFlag = StopFlag()
     @Published var library: URL
     @Published var wifiAddress: String { didSet { UserDefaults.standard.set(wifiAddress, forKey: "wifiAddress") } }
@@ -190,7 +191,22 @@ final class Model: ObservableObject {
         Task { @MainActor in self.progress = Double(done) / Double(max(total, 1)) }
     }
 
+    /// Looks up missing artwork and details for the given games.
+    func findDetails(_ ids: Set<Int>?, writeCard: Bool) {
+        let chosen = ids.map { set in games.filter { set.contains($0.id) } } ?? games
+        let lib = library, card = (store as? CardStore)?.root, stop = stopFlag
+        job("Looking up \(chosen.count) games…") {
+            let r = try await Scraper.run(chosen, console: ps202, library: lib, card: card, writeCard: writeCard,
+                                          progress: self.report, stop: { stop.stop })
+            Artwork.clear()
+            self.refreshLibrary()
+            self.note((stop.stop ? "Stopped. " : "") + "Found \(r.pictures) pictures and details for \(r.details) games. \(r.notFound) had no match." +
+                      (r.failed > 0 ? " \(r.failed) pictures didn't download or save." : ""))
+        }
+    }
+
     func refreshLibrary() {
+        details = Scraper.loadDetails(library)
         let folder = gamesFolder, list = games
         Task {
             inLibrary = (try? await Self.background {

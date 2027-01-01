@@ -67,6 +67,15 @@ enum SelfTest {
             precondition(known[Vault.key("b", twin.path)] == one.path, "duplicate not linked")
             let again = try Vault.copyToLibrary([twin, one], from: other, console: "b", into: lib, progress: { _, _ in }, stop: { false })
             precondition(again.already == 2 && again.copied == 0, "copied twice: \(again)")
+
+            // Scraper matching and list reading.
+            let names = Scraper.group(["10-Yard Fight (Japan)", "10-Yard Fight (USA, Europe)"])
+            precondition(Scraper.best(["10-Yard_Fight(J)"], in: names) == "10-Yard Fight (Japan)", "region match")
+            precondition(Scraper.best(["10-Yard Fight"], in: names) == "10-Yard Fight (USA, Europe)", "default region")
+            precondition(Scraper.best(["Other"], in: names) == nil, "false match")
+            let dat = "game (\n\tcomment \"A (USA)\"\n\treleaseyear \"1991\"\n\trom ( crc 1 )\n)"
+            precondition(Scraper.parseDat(dat, field: "releaseyear") == ["A (USA)": "1991"], "dat")
+            precondition(Scraper.parseListing("<a href=\"A%20%28USA%29.png\">A</a>") == ["A (USA)"], "listing")
             print("SELFTEST OK")
             exit(0)
         } catch {
