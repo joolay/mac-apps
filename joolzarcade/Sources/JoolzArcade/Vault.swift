@@ -25,9 +25,8 @@ enum Vault {
     private static func copy(_ from: URL, _ to: URL) throws {
         try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
         let temp = to.appendingPathExtension("part")
-        try? fm.removeItem(at: temp)
-        try fm.copyItem(at: from, to: temp)
-        if fm.fileExists(atPath: to.path) { try fm.removeItem(at: to) }
+        try Files.copy(from, temp)
+        if fm.fileExists(atPath: to.path) { try Files.remove(to) }
         try fm.moveItem(at: temp, to: to)
     }
 
@@ -45,6 +44,12 @@ enum Vault {
             throw ArcadeError("Not enough space: the card holds \(needed / 1_000_000_000) GB. Move the library to a bigger drive in Settings.")
         }
         let partial = folder.appendingPathExtension("unfinished")
+        // Carry on from a backup that was interrupted, so nothing is copied twice.
+        let others = (try? fm.contentsOfDirectory(at: folder.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
+        if let old = others.filter({ $0.pathExtension == "unfinished" }).max(by: { $0.lastPathComponent < $1.lastPathComponent }), !fm.fileExists(atPath: partial.path) {
+            try fm.moveItem(at: old, to: partial)
+        }
+        for leftover in (try? files(in: partial))?.filter({ $0.hasSuffix(".part") }) ?? [] { try Files.remove(partial.appendingPathComponent(leftover)) }
         for (i, rel) in list.enumerated() {
             if stop() { throw ArcadeError("Backup stopped. The unfinished copy is not used.") }
             let to = partial.appendingPathComponent(rel)
@@ -135,7 +140,7 @@ enum Vault {
                 let systemFolder = to.deletingLastPathComponent()
                 try fm.createDirectory(at: systemFolder, withIntermediateDirectories: true)
                 let temp = to.appendingPathExtension("part")
-                try? fm.removeItem(at: temp)
+                if fm.fileExists(atPath: temp.path) { try Files.remove(temp) }
                 try store.get(g.path, to: temp)
                 if fm.fileExists(atPath: to.path) && fm.contentsEqual(atPath: to.path, andPath: temp.path) {
                     try fm.removeItem(at: temp); result.already += 1

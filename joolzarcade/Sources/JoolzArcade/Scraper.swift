@@ -170,7 +170,7 @@ struct Scraper {
                 if writeCard, let onCard, !cardHasIt, fm.fileExists(atPath: local.path) {
                     do {
                         try fm.createDirectory(at: onCard.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        try fm.copyItem(at: local, to: onCard)
+                        try Files.copy(local, onCard)
                     } catch { result.failed += 1 }
                 }
                 if !found && details[key] == nil && !cardHasIt && !fm.fileExists(atPath: local.path) { result.notFound += 1 }
