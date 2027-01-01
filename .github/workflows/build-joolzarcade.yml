@@ -47,6 +47,12 @@ jobs:
             exit 1
           fi
           cat ui.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: joolzarcade/ui.png
+          if-no-files-found: ignore
       - name: Talk to the companion's server
         run: |
           mkdir -p /tmp/host /tmp/card

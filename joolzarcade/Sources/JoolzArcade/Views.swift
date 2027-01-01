@@ -31,7 +31,7 @@ struct ContentView: View {
                 Group {
                     switch page {
                     case .console: ConsoleView()
-                    case .games: GamesView()
+                    case .games: LibraryView()
                     case .changes: ChangesView()
                     case .support: SupportView()
                     case .backups: BackupsView()
@@ -54,6 +54,7 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 900, minHeight: 560)
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -113,7 +114,7 @@ struct ConsoleView: View {
     }
 }
 
-struct GamesView: View {
+struct GameListView: View {
     @EnvironmentObject var model: Model
     @State private var search = ""
     @State private var system = "All"

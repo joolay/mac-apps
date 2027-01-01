@@ -31,6 +31,7 @@ final class Model: ObservableObject {
     var systems: [String] { Array(Set(games.map(\.system))).sorted() }
     var connected: Bool { store != nil }
     var isCard: Bool { store is CardStore }
+    var cardRoot: URL? { (store as? CardStore)?.root }
     var gamesFolder: URL { library.appendingPathComponent("Games") }
     var pending: Int { removals.count + additions.count }
 
@@ -118,7 +119,9 @@ final class Model: ObservableObject {
         library = card.appendingPathComponent("library")
         open(CardStore(root: card))
         Task {
-            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            Snapshot.take()
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard games.count == 60 else { print("error: demo card didn't load: \(message)"); exit(1) }
             print("UITEST OK"); exit(0)
         }
@@ -660,3 +663,15 @@ final class Model: ObservableObject {
 
 /// Lets a long copy be stopped from the window.
 final class StopFlag: @unchecked Sendable { var stop = false }
+
+/// Used by the build: saves a picture of the window, so the look can be checked.
+enum Snapshot {
+    @MainActor static func take() {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.isVisible }), let view = window.contentView else { return }
+        window.setContentSize(NSSize(width: 1280, height: 860))
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "ui.png"))
+    }
+}
