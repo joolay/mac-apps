@@ -78,6 +78,7 @@ struct ConsoleView: View {
             }
             Section("Tools") {
                 if model.adbReady {
+                    Button("Take a screenshot of the console") { model.screenshot() }
                     Button("Test Bluetooth") { model.testBluetooth() }
                     Button("Switch on Wi-Fi control (cable plugged in)") { model.enableWifi() }
                 } else {
