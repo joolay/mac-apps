@@ -24,6 +24,7 @@ final class Model: ObservableObject {
 
     private var store: Store?
     private var loadedHash = ""
+    private var wantsImport = false
 
     var systems: [String] { Array(Set(games.map(\.system))).sorted() }
     var connected: Bool { store != nil }
@@ -50,6 +51,7 @@ final class Model: ObservableObject {
             stopFlag.stop = false
             do { try await work() } catch { note(error.localizedDescription) }
             busy = false; progress = nil
+            if wantsImport { wantsImport = false; importBackups() }
         }
     }
 
@@ -77,6 +79,28 @@ final class Model: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         UserDefaults.standard.set(url.path, forKey: "card")
         open(CardStore(root: url))
+    }
+
+    /// At launch: open the last card, then add any backed-up games the library doesn't have yet.
+    func startUp() {
+        wantsImport = true
+        reopenCard()
+        if !busy { wantsImport = false; importBackups() }
+    }
+
+    func importBackups() {
+        let backups = cardBackups, folder = gamesFolder, stop = stopFlag
+        let record = folder.appendingPathComponent("imported.json")
+        let done = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: record))) ?? []
+        guard backups.contains(where: { !done.contains($0.lastPathComponent) }) else { return }
+        job("Adding games from your card backups to the library…") {
+            let r = try await Self.background {
+                try Vault.importBackups(backups, console: ps202, into: folder, progress: self.report, stop: { stop.stop })
+            }
+            self.refreshLibrary()
+            self.note((stop.stop ? "Stopped. It carries on next time. " : "Whole card backed up. ")
+                      + "Added \(r.copied) games from your backups to the library; \(r.already + r.duplicates) were already there.")
+        }
     }
 
     /// Opens the card used last time, if it's still in the Mac.
@@ -281,6 +305,7 @@ final class Model: ObservableObject {
                 try Vault.backUpCard(card, to: folder, progress: self.report, stop: { stop.stop })
             }
             self.note("Whole card backed up.")
+            self.wantsImport = true
         }
     }
 

@@ -131,6 +131,19 @@ enum SelfTest {
             precondition(fm.fileExists(atPath: keep.appendingPathComponent("System/sub/.hidden").path), "hidden file lost")
             precondition(Model.wifiIP("lo UP 127.0.0.1/8 0x49 00:00\nwlan0    UP    192.168.31.219/24  0x00001043 aa:bb") == "192.168.31.219", "netcfg not read")
             precondition(Model.wifiIP("wlan0 DOWN 0.0.0.0/0 0x1002 aa:bb") == nil, "down Wi-Fi accepted")
+            // A finished card backup goes into the library once, sharing identical files.
+            let old = dir.appendingPathComponent("old backup"), imported = dir.appendingPathComponent("imported library")
+            try fm.createDirectory(at: old.appendingPathComponent("roms/nes"), withIntermediateDirectories: true)
+            let bdb = try Database(old.appendingPathComponent("gameconsole.db"), create: true)
+            try schema(bdb)
+            for name in ["a", "b"] {
+                try Data("same".utf8).write(to: old.appendingPathComponent("roms/nes/\(name).nes"))
+                try bdb.run("INSERT INTO game_data_bean (game_details_path, game_play_time, video_id, timer, en_US, zh_CN, game_type_id, game_type_name) VALUES (?,0,0,'nes','n','x',11,'nes')", ["roms/nes/\(name).nes"])
+            }
+            let first = try Vault.importBackups([old], console: "c", into: imported, progress: { _, _ in }, stop: { false })
+            precondition(first.copied == 1 && first.duplicates == 1, "backup import wrong")
+            let second = try Vault.importBackups([old], console: "c", into: imported, progress: { _, _ in }, stop: { false })
+            precondition(second.copied == 0 && second.already == 0, "backup imported twice")
             print("SELFTEST OK")
             exit(0)
         } catch {
