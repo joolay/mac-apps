@@ -118,13 +118,17 @@ final class Model: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.message = "Choose game files for \(system). A .png with the same name becomes the artwork."
         guard panel.runModal() == .OK else { return }
-        let known = Set(games.map(\.path) + additions.map(\.path))
+        var known = Set((games.map(\.path) + additions.map(\.path)).map { $0.lowercased() })
         var skipped = 0
+        let card = (store as? CardStore)?.root.appendingPathComponent("roms/\(system)")
         for url in panel.urls where url.pathExtension.lowercased() != "png" {
             let a = Addition(source: url, system: system, name: url.deletingPathExtension().lastPathComponent)
-            if known.contains(a.path) { skipped += 1 } else { additions.append(a) }
+            let sameContents = (card.map { Vault.twin(of: url, in: $0) != nil } ?? false) ||
+                additions.contains { $0.system == system && FileManager.default.contentsEqual(atPath: $0.source.path, andPath: url.path) }
+            if known.contains(a.path.lowercased()) || sameContents { skipped += 1 }
+            else { additions.append(a); known.insert(a.path.lowercased()) }
         }
-        note("\(additions.count) games waiting to be added." + (skipped > 0 ? " \(skipped) already in the catalogue." : ""))
+        note("\(additions.count) games waiting to be added." + (skipped > 0 ? " \(skipped) skipped because they are already there." : ""))
     }
 
     func apply(removeFiles: Bool) {
@@ -187,9 +191,12 @@ final class Model: ObservableObject {
     }
 
     func refreshLibrary() {
-        let folder = gamesFolder
+        let folder = gamesFolder, list = games
         Task {
-            inLibrary = (try? await Self.background { Set(try Vault.files(in: folder)) }) ?? []
+            inLibrary = (try? await Self.background {
+                let known = Vault.index(folder)
+                return Set(list.filter { Vault.libraryPath($0, console: ps202, in: folder, index: known) != nil }.map(\.path))
+            }) ?? []
         }
     }
 
@@ -199,11 +206,15 @@ final class Model: ObservableObject {
         let folder = gamesFolder, stop = stopFlag
         job("Copying \(chosen.count) games to your library…") {
             let result = try await Self.background {
-                try Vault.copyToLibrary(chosen, from: s, into: folder, progress: self.report, stop: { stop.stop })
+                try Vault.copyToLibrary(chosen, from: s, console: ps202, into: folder, progress: self.report, stop: { stop.stop })
             }
             self.refreshLibrary()
-            self.note((stop.stop ? "Stopped. " : "") + "\(result.copied) games copied to your library." +
-                      (result.missing > 0 ? " \(result.missing) are listed but their files aren't on the card." : ""))
+            var text = (stop.stop ? "Stopped. " : "") + "\(result.copied) games copied to your library."
+            if result.already > 0 { text += " \(result.already) were already there." }
+            if result.duplicates > 0 { text += " \(result.duplicates) were duplicates under another name and weren't stored twice." }
+            if result.renamed > 0 { text += " \(result.renamed) shared a name with a different game and were kept as a second copy." }
+            if result.missing > 0 { text += " \(result.missing) are listed but their files aren't on the card." }
+            self.note(text)
         }
     }
 
@@ -278,10 +289,11 @@ final class Model: ObservableObject {
                 let removed = lib.appendingPathComponent("Removed")
                 let bins = ((try? FileManager.default.contentsOfDirectory(at: removed, includingPropertiesForKeys: nil)) ?? [])
                     .sorted { $0.lastPathComponent > $1.lastPathComponent }
-                var folders = [lib.appendingPathComponent("Games")] + bins
+                var folders = bins
                 folders += (try? FileManager.default.contentsOfDirectory(at: lib.appendingPathComponent("Card backups"), includingPropertiesForKeys: nil, options: .skipsHiddenFiles))?
                     .filter { $0.pathExtension != "unfinished" } ?? []
-                _ = try Vault.replaceMissing(try Catalog.load(backup), on: s, from: folders)
+                _ = try Vault.replaceMissing(try Catalog.load(backup), on: s, console: ps202,
+                                             library: lib.appendingPathComponent("Games"), folders: folders)
             }
             try await self.load(s)
             self.needsReload = true

@@ -2,6 +2,9 @@ import Foundation
 import SQLite3
 
 /// The PS202 menu catalogue (gameconsole.db, table game_data_bean).
+/// Names this console in the library index. Each new console type gets its own.
+let ps202 = "ps202"
+
 struct Game: Identifiable, Hashable {
     let id: Int
     let system: String

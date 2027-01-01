@@ -6,6 +6,17 @@ enum Artwork {
     private static let cache = NSCache<NSString, NSImage>()
 
     static func clear() { cache.removeAllObjects() }
+    private static let lock = NSLock()
+    private static var indexCache: (stamp: String, index: [String: String]) = ("", [:])
+
+    private static func index(_ library: URL) -> [String: String] {
+        let file = library.appendingPathComponent("library.json")
+        let date = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date) ?? .distantPast
+        let stamp = "\(file.path) \(date.timeIntervalSince1970)"
+        lock.lock(); defer { lock.unlock() }
+        if indexCache.stamp != stamp { indexCache = (stamp, Vault.index(library)) }
+        return indexCache.index
+    }
 
     /// Reads a picture scaled down, so a long list stays quick.
     static func load(_ url: URL, size: Int) -> NSImage? {
@@ -23,7 +34,8 @@ enum Artwork {
     static func find(_ game: Game, library: URL, store: Store?, size: Int, fetch: Bool) async -> NSImage? {
         await Task.detached(priority: .utility) { () -> NSImage? in
             let rel = Vault.artwork(game)
-            if let image = load(library.appendingPathComponent(rel), size: size) { return image }
+            let own = index(library)[Vault.key(ps202, game.path)].map { Vault.artwork(system: game.system, path: $0) }
+            if let own, let image = load(library.appendingPathComponent(own), size: size) { return image }
             if let card = store as? CardStore { return load(card.root.appendingPathComponent(rel), size: size) }
             guard fetch, let store else { return nil }
             let local = FileManager.default.temporaryDirectory.appendingPathComponent("ja-art-\(game.system)-\((rel as NSString).lastPathComponent)")
