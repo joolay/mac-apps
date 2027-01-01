@@ -23,11 +23,15 @@ protocol Store {
 
 struct CardStore: Store {
     let root: URL
+    /// Set for a backup on the Mac: copies share disk space where the drive supports it.
+    var clone = false
     var title: String { "SD card: \(root.path)" }
     private var fm: FileManager { .default }
     func exists(_ rel: String) -> Bool { fm.fileExists(atPath: root.appendingPathComponent(rel).path) }
     func get(_ rel: String, to local: URL) throws {
-        try Files.copy(root.appendingPathComponent(rel), local)
+        let from = root.appendingPathComponent(rel)
+        if clone && clonefile(from.path, local.path, 0) == 0 { Files.unlock(local); return }
+        try Files.copy(from, local)
     }
     func put(_ local: URL, to rel: String) throws {
         let dest = root.appendingPathComponent(rel), temp = dest.appendingPathExtension("new")

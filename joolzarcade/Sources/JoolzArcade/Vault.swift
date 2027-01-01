@@ -122,6 +122,8 @@ enum Vault {
     static func copyToLibrary(_ games: [Game], from store: Store, console: String, into folder: URL,
                               progress: Progress, stop: () -> Bool) throws -> CopyResult {
         var result = CopyResult(), known = index(folder)
+        // Library files by size for each system, listed once, so that looking for duplicates stays quick.
+        var bySize: [String: [Int: [URL]]] = [:]
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         func save() throws { try JSONEncoder().encode(known).write(to: folder.appendingPathComponent("library.json"), options: .atomic) }
         defer { try? save() }
@@ -142,14 +144,25 @@ enum Vault {
                 let temp = to.appendingPathExtension("part")
                 if fm.fileExists(atPath: temp.path) { try Files.remove(temp) }
                 try store.get(g.path, to: temp)
+                let system = systemFolder.path
+                if bySize[system] == nil {
+                    var found: [Int: [URL]] = [:]
+                    for name in try fm.contentsOfDirectory(atPath: system).sorted() where !name.hasPrefix(".") && !name.hasSuffix(".part") {
+                        let url = systemFolder.appendingPathComponent(name)
+                        if let s = size(url) { found[s, default: []].append(url) }
+                    }
+                    bySize[system] = found
+                }
+                let length = size(temp) ?? -1
                 if fm.fileExists(atPath: to.path) && fm.contentsEqual(atPath: to.path, andPath: temp.path) {
                     try fm.removeItem(at: temp); result.already += 1
-                } else if let same = twin(of: temp, in: systemFolder) {
+                } else if let same = bySize[system]?[length]?.first(where: { fm.contentsEqual(atPath: $0.path, andPath: temp.path) }) {
                     try fm.removeItem(at: temp); to = same; result.duplicates += 1
                 } else {
                     if fm.fileExists(atPath: to.path) { to = freeName(to); result.renamed += 1 }
                     try fm.moveItem(at: temp, to: to)
                     result.copied += 1
+                    bySize[system]?[length, default: []].append(to)
                 }
                 rel = (g.path as NSString).deletingLastPathComponent + "/" + to.lastPathComponent
                 known[key(console, g.path)] = rel
@@ -163,6 +176,29 @@ enum Vault {
             }
         }
         return result
+    }
+
+    /// Adds the games from finished card backups to the library, oldest first, each backup once.
+    static func importBackups(_ backups: [URL], console: String, into folder: URL,
+                              progress: Progress, stop: () -> Bool) throws -> CopyResult {
+        let record = folder.appendingPathComponent("imported.json")
+        var done = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: record))) ?? []
+        var total = CopyResult()
+        for backup in backups.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where !done.contains(backup.lastPathComponent) {
+            let db = backup.appendingPathComponent("gameconsole.db")
+            guard fm.fileExists(atPath: db.path) else { continue }
+            let temp = fm.temporaryDirectory.appendingPathComponent("ja-\(UUID().uuidString).db")
+            try Files.copy(db, temp)
+            var store = CardStore(root: backup)
+            store.clone = true
+            let r = try copyToLibrary(try Catalog.load(temp), from: store, console: console, into: folder, progress: progress, stop: stop)
+            total.copied += r.copied; total.already += r.already; total.duplicates += r.duplicates
+            total.renamed += r.renamed; total.missing += r.missing
+            if stop() { break }
+            done.append(backup.lastPathComponent)
+            try JSONEncoder().encode(done).write(to: record, options: .atomic)
+        }
+        return total
     }
 
     /// Returns files that the catalogue lists but the card has lost, from copies kept on the Mac.
