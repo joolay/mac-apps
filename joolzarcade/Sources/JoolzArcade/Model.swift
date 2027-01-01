@@ -450,6 +450,24 @@ final class Model: ObservableObject {
         }
     }
 
+    func screenshot() {
+        guard let adb = ADB.find() else { note("Install adb first."); return }
+        let folder = library.appendingPathComponent("Screenshots")
+        let file = folder.appendingPathComponent("console \(Self.stamp()).png")
+        job("Taking a screenshot of the console…") {
+            try await Self.background {
+                let serial = try adb.console()
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                _ = try adb.run(["-s", serial, "shell", "screencap", "-p", "/sdcard/joolzarcade-screen.png"])
+                _ = try adb.run(["-s", serial, "pull", "/sdcard/joolzarcade-screen.png", file.path])
+                _ = try adb.run(["-s", serial, "shell", "rm", "/sdcard/joolzarcade-screen.png"])
+                guard FileManager.default.fileExists(atPath: file.path) else { throw ArcadeError("The console didn't send a screenshot.") }
+            }
+            NSWorkspace.shared.open(file)
+            self.note("Screenshot saved in \(folder.path).")
+        }
+    }
+
     func connectWifi() {
         guard let adb = ADB.find(), !wifiAddress.isEmpty else { note("Enter the console's address first."); return }
         let address = wifiAddress.contains(":") ? wifiAddress : wifiAddress + ":5555"

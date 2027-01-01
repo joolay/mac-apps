@@ -41,6 +41,7 @@ struct ContentView: View {
                 HStack {
                     if let p = model.progress {
                         ProgressView(value: p).frame(width: 160)
+                        Text("\(Int(min(max(p, 0), 1) * 100))%").monospacedDigit()
                         Button("Stop") { model.stopJob() }
                     } else if model.busy { ProgressView().controlSize(.small) }
                     Text(updater.status.isEmpty ? model.message : updater.status).lineLimit(2).textSelection(.enabled)
@@ -78,6 +79,7 @@ struct ConsoleView: View {
             }
             Section("Tools") {
                 if model.adbReady {
+                    Button("Take a screenshot of the console") { model.screenshot() }
                     Button("Test Bluetooth") { model.testBluetooth() }
                     Button("Switch on Wi-Fi control (cable plugged in)") { model.enableWifi() }
                 } else {
