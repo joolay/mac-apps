@@ -450,6 +450,75 @@ final class Model: ObservableObject {
         }
     }
 
+    // MARK: Support files and the console's storage
+
+    func supportItems(_ folder: String) -> [Support.Item] {
+        _ = artVersion   // refreshes the list after a change
+        guard let card = (store as? CardStore)?.root else { return [] }
+        return Support.list(card, folder)
+    }
+
+    private func supportJob(_ title: String, _ done: String, _ work: @escaping (URL, URL) throws -> Void) {
+        guard let card = (store as? CardStore)?.root else { note("Put the card in your Mac and open it first."); return }
+        let keep = library.appendingPathComponent("Removed/\(Self.stamp())")
+        job(title) {
+            defer { self.artVersion += 1 }
+            try await Self.background { try work(card, keep) }
+            self.note(done)
+        }
+    }
+
+    func addSupportFiles(_ folder: String) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose files to put in \(folder). A file with the same name is replaced, and the old one is kept."
+        guard panel.runModal() == .OK else { return }
+        let files = panel.urls
+        supportJob("Copying to the card…", "\(files.count) files are on the card.") { card, keep in
+            try Support.add(files, to: folder, card: card, keep: keep)
+        }
+    }
+
+    func removeSupport(_ rel: String) {
+        supportJob("Removing \(rel)…", "Removed. A copy is in your library under Removed.") { card, keep in
+            try Support.remove(rel, card: card, keep: keep)
+        }
+    }
+
+    func copySupport(_ rel: String) {
+        let to = library.appendingPathComponent("Support files/\(rel)")
+        supportJob("Copying \(rel)…", "Copied to your library under Support files.") { card, _ in
+            try Support.copyTree(card.appendingPathComponent(rel), to)
+        }
+    }
+
+    var consoleBackups: [URL] {
+        let folder = library.appendingPathComponent("Console backups")
+        let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        return found.filter { $0.pathExtension != "unfinished" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    func backUpConsole() {
+        guard let adb = ADB.find() else { note("Install adb first."); return }
+        let folder = library.appendingPathComponent("Console backups/\(Self.stamp())")
+        job("Backing up the console's storage and apps…") {
+            try await Self.background {
+                try Support.backUpConsole(AdbStore(adb: adb, serial: try adb.console()), to: folder)
+            }
+            self.note("Console backed up.")
+        }
+    }
+
+    func restoreConsole(_ backup: URL) {
+        guard let adb = ADB.find() else { note("Install adb first."); return }
+        job("Copying files back to the console…") {
+            let count = try await Self.background {
+                try Support.restoreConsole(AdbStore(adb: adb, serial: try adb.console()), from: backup, progress: self.report)
+            }
+            self.note("\(count) files copied back to the console.")
+        }
+    }
+
     func screenshot() {
         guard let adb = ADB.find() else { note("Install adb first."); return }
         let folder = library.appendingPathComponent("Screenshots")
