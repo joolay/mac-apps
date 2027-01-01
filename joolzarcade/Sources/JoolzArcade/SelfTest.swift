@@ -76,6 +76,25 @@ enum SelfTest {
             let dat = "game (\n\tcomment \"A (USA)\"\n\treleaseyear \"1991\"\n\trom ( crc 1 )\n)"
             precondition(Scraper.parseDat(dat, field: "releaseyear") == ["A (USA)": "1991"], "dat")
             precondition(Scraper.parseListing("<a href=\"A%20%28USA%29.png\">A</a>") == ["A (USA)"], "listing")
+
+            // A read-only ("locked") file on a card must back up, copy to the library, restore and delete.
+            let locked = CardStore(root: dir.appendingPathComponent("card3"))
+            try locked.put(rom, to: "roms/nes/locked.nes")
+            let lockedFile = locked.root.appendingPathComponent("roms/nes/locked.nes")
+            try fm.setAttributes([.immutable: true], ofItemAtPath: lockedFile.path)
+            let naive = dir.appendingPathComponent("naive.part")
+            try fm.copyItem(at: lockedFile, to: naive)
+            do { try fm.moveItem(at: naive, to: dir.appendingPathComponent("naive")); print("::notice::Plain copy of a locked file renamed without error") }
+            catch { print("::notice::Plain copy of a locked file fails: \(error.localizedDescription)") }
+            Files.unlock(naive)
+            let lockedBackup = dir.appendingPathComponent("locked backup")
+            try Vault.backUpCard(locked.root, to: lockedBackup, progress: { _, _ in }, stop: { false })
+            let lockedGame = Game(id: 91, system: "nes", name: "l", chinese: "", path: "roms/nes/locked.nes", typeID: 11, runner: "nes")
+            let lockedResult = try Vault.copyToLibrary([lockedGame], from: locked, console: "c", into: lib, progress: { _, _ in }, stop: { false })
+            precondition(lockedResult.copied + lockedResult.duplicates == 1, "locked file not copied")
+            try locked.delete("roms/nes/locked.nes")
+            let back = try Vault.putBack(lockedBackup, to: locked.root, progress: { _, _ in })
+            precondition(back == 1, "locked file not put back")
             print("SELFTEST OK")
             exit(0)
         } catch {

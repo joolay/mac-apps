@@ -27,18 +27,16 @@ struct CardStore: Store {
     private var fm: FileManager { .default }
     func exists(_ rel: String) -> Bool { fm.fileExists(atPath: root.appendingPathComponent(rel).path) }
     func get(_ rel: String, to local: URL) throws {
-        try? fm.removeItem(at: local)
-        try fm.copyItem(at: root.appendingPathComponent(rel), to: local)
+        try Files.copy(root.appendingPathComponent(rel), local)
     }
     func put(_ local: URL, to rel: String) throws {
         let dest = root.appendingPathComponent(rel), temp = dest.appendingPathExtension("new")
         try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? fm.removeItem(at: temp)
-        try fm.copyItem(at: local, to: temp)
-        if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+        try Files.copy(local, temp)
+        if fm.fileExists(atPath: dest.path) { try Files.remove(dest) }
         try fm.moveItem(at: temp, to: dest)
     }
-    func delete(_ rel: String) throws { try fm.removeItem(at: root.appendingPathComponent(rel)) }
+    func delete(_ rel: String) throws { try Files.remove(root.appendingPathComponent(rel)) }
 }
 
 struct ADB {
