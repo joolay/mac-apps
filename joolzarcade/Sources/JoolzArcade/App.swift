@@ -32,6 +32,9 @@ struct JoolzArcadeApp: App {
 
     init() {
         if CommandLine.arguments.contains("--selftest") { SelfTest.run() }
+        if CommandLine.arguments.contains("--uitest") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) { print("error: the Games screen never appeared"); exit(2) }
+        }
     }
 
     var body: some Scene {
@@ -40,8 +43,10 @@ struct JoolzArcadeApp: App {
                 .environmentObject(model)
                 .environmentObject(updater)
                 .onAppear {
+                    if CommandLine.arguments.contains("--uitest") { model.openDemo(); return }
                     updater.start(isBusy: { model.busy || model.pending > 0 })
                     CrashReports.offer()
+                    model.reopenCard()
                 }
         }
     }

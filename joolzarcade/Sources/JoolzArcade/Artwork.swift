@@ -50,7 +50,9 @@ enum Artwork {
 }
 
 struct Thumbnail: View {
-    @EnvironmentObject var model: Model
+    // Passed in, not taken from the environment: table cells on macOS don't receive environment objects.
+    let model: Model
+    let refresh: String
     let game: Game
     let size: CGFloat
     var fetch = false
@@ -65,7 +67,7 @@ struct Thumbnail: View {
             }
         }
         .frame(width: size, height: size)
-        .task(id: "\(game.id) \(game.path) \(model.inLibrary.count) \(model.message)") {
+        .task(id: "\(game.id) \(game.path) \(refresh)") {
             image = nil
             image = await model.artwork(game, size: Int(size * 2), fetch: fetch)
         }
@@ -79,7 +81,7 @@ struct PreviewPanel: View {
     var body: some View {
         VStack(spacing: 10) {
             if let game {
-                Thumbnail(game: game, size: 240, fetch: true)
+                Thumbnail(model: model, refresh: model.artStamp, game: game, size: 240, fetch: true)
                 Text(game.name).font(.headline).multilineTextAlignment(.center)
                 Text(game.chinese).foregroundStyle(.secondary)
                 Text(game.system)

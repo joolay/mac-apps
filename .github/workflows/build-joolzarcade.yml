@@ -32,6 +32,14 @@ jobs:
             exit 1
           fi
           cat test.log
+      - name: Open the Games screen
+        run: |
+          if ! arch -x86_64 JoolzArcade.app/Contents/MacOS/JoolzArcade --uitest > ui.log 2>&1; then
+            echo "::error::The Games screen failed"
+            grep -E "error:|Fatal|ObservableObject" ui.log | head -5 | while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          fi
+          cat ui.log
       - name: Zip the app
         run: ditto -c -k --keepParent JoolzArcade.app JoolzArcade-intel.zip
       - uses: actions/upload-artifact@v4

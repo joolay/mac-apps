@@ -17,7 +17,7 @@ enum Page: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @EnvironmentObject var model: Model
     @EnvironmentObject var updater: Updater
-    @State private var page: Page = .console
+    @State private var page: Page = CommandLine.arguments.contains("--uitest") ? .games : .console
 
     var body: some View {
         NavigationSplitView {
@@ -111,6 +111,7 @@ struct GamesView: View {
 
     var body: some View {
         let rows = shown
+        let stamp = model.artStamp
         VStack(spacing: 8) {
             HStack {
                 Picker("System", selection: $system) {
@@ -125,7 +126,7 @@ struct GamesView: View {
             Table(rows, selection: $selection) {
                 TableColumn("") { g in Image(systemName: model.removals.contains(g.id) ? "trash.fill" : "circle.fill")
                     .foregroundStyle(model.removals.contains(g.id) ? Color.red : Color.clear) }.width(22)
-                TableColumn("Art") { g in Thumbnail(game: g, size: 36) }.width(40)
+                TableColumn("Art") { g in Thumbnail(model: model, refresh: stamp, game: g, size: 36) }.width(40)
                 TableColumn("In library") { g in Text(model.inLibrary.contains(g.path) ? "✓" : "") }.width(70)
                 TableColumn("Name", value: \.name)
                 TableColumn("System", value: \.system).width(100)
@@ -214,6 +215,13 @@ struct BackupsView: View {
                     }
                 }
                 Section("Whole card backups") {
+                    if model.hasUnfinishedBackup && !model.busy {
+                        HStack {
+                            Text("A backup didn't finish and can't be used yet.").foregroundStyle(.orange)
+                            Spacer()
+                            Button("Continue it") { model.backUpCard() }.disabled(!model.isCard)
+                        }
+                    }
                     if model.cardBackups.isEmpty { Text("None yet. This is the complete undo for the card.").foregroundStyle(.secondary) }
                     ForEach(model.cardBackups, id: \.self) { url in
                         HStack {
