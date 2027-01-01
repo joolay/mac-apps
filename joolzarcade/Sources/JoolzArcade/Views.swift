@@ -120,14 +120,18 @@ struct GamesView: View {
                 TextField("Search", text: $search)
                 Text("\(rows.count) games")
             }
+            HStack(alignment: .top, spacing: 10) {
             Table(rows, selection: $selection) {
                 TableColumn("") { g in Image(systemName: model.removals.contains(g.id) ? "trash.fill" : "circle.fill")
                     .foregroundStyle(model.removals.contains(g.id) ? Color.red : Color.clear) }.width(22)
+                TableColumn("Art") { g in Thumbnail(game: g, size: 36) }.width(40)
                 TableColumn("In library") { g in Text(model.inLibrary.contains(g.path) ? "✓" : "") }.width(70)
                 TableColumn("Name", value: \.name)
                 TableColumn("System", value: \.system).width(100)
                 TableColumn("Chinese name", value: \.chinese)
                 TableColumn("File", value: \.path)
+            }
+            PreviewPanel(game: selection.first.flatMap { id in model.games.first { $0.id == id } })
             }
             HStack {
                 Button("Mark for removal") { model.removals.formUnion(selection) }.disabled(selection.isEmpty)

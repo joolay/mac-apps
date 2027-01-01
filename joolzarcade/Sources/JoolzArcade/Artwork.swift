@@ -1,0 +1,78 @@
+import SwiftUI
+import ImageIO
+
+/// Loads box art from the library or the card, and from the console for the large preview.
+enum Artwork {
+    private static let cache = NSCache<NSString, NSImage>()
+
+    static func clear() { cache.removeAllObjects() }
+
+    /// Reads a picture scaled down, so a long list stays quick.
+    static func load(_ url: URL, size: Int) -> NSImage? {
+        let key = "\(size) \(url.path)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: size,
+                       kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let picture = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        let image = NSImage(cgImage: picture, size: .zero)
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    static func find(_ game: Game, library: URL, store: Store?, size: Int, fetch: Bool) async -> NSImage? {
+        await Task.detached(priority: .utility) { () -> NSImage? in
+            let rel = Vault.artwork(game)
+            if let image = load(library.appendingPathComponent(rel), size: size) { return image }
+            if let card = store as? CardStore { return load(card.root.appendingPathComponent(rel), size: size) }
+            guard fetch, let store else { return nil }
+            let local = FileManager.default.temporaryDirectory.appendingPathComponent("ja-art-\(game.system)-\((rel as NSString).lastPathComponent)")
+            if let image = load(local, size: size) { return image }
+            guard (try? store.get(rel, to: local)) != nil else { return nil }
+            return load(local, size: size)
+        }.value
+    }
+}
+
+struct Thumbnail: View {
+    @EnvironmentObject var model: Model
+    let game: Game
+    let size: CGFloat
+    var fetch = false
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Image(systemName: "photo").foregroundStyle(.tertiary)
+            }
+        }
+        .frame(width: size, height: size)
+        .task(id: "\(game.id) \(game.path) \(model.inLibrary.count)") {
+            image = nil
+            image = await model.artwork(game, size: Int(size * 2), fetch: fetch)
+        }
+    }
+}
+
+struct PreviewPanel: View {
+    let game: Game?
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let game {
+                Thumbnail(game: game, size: 240, fetch: true)
+                Text(game.name).font(.headline).multilineTextAlignment(.center)
+                Text(game.chinese).foregroundStyle(.secondary)
+                Text(game.system)
+                Text((game.path as NSString).lastPathComponent).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            } else {
+                Text("Select a game to see its artwork.").foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .frame(width: 250)
+    }
+}

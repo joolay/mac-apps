@@ -94,6 +94,7 @@ final class Model: ObservableObject {
         }
         store = s; source = s.title; games = list; loadedHash = digest
         removals = []; additions = []
+        Artwork.clear()
         // Keep a copy of every catalogue as first seen, so there is always something to go back to.
         let lib = library
         let saved = try await Self.background { () -> Bool in
@@ -172,6 +173,11 @@ final class Model: ObservableObject {
     }
 
     // MARK: Library and full backups
+
+    func artwork(_ game: Game, size: Int, fetch: Bool) async -> NSImage? {
+        // Don't talk to the console while a copy or save is running.
+        await Artwork.find(game, library: gamesFolder, store: store, size: size, fetch: fetch && !busy)
+    }
 
     func stopJob() { stopFlag.stop = true }
 
