@@ -71,6 +71,19 @@ struct ConsoleView: View {
                     Button("Connect over Wi-Fi") { model.connectWifi() }.disabled(!model.adbReady)
                 }
             }
+            Section("Wi-Fi companion") {
+                if let c = model.companion {
+                    HStack {
+                        Label("Console online at \(c.host)", systemImage: "circle.fill").foregroundStyle(.green)
+                        Spacer()
+                        Button("Open over Wi-Fi") { model.openOverWifi() }
+                    }
+                } else {
+                    Label("No console seen on your Wi-Fi", systemImage: "circle").foregroundStyle(.secondary)
+                }
+                Button("Install companion on the console (cable)") { model.installCompanion() }.disabled(!model.adbReady)
+                Text("It starts with the console. Reloading the console's menu still needs the cable.")
+            }
             Section("2. Make changes") {
                 Text("Mark games in Games, then save them in Changes. A backup is taken first.")
             }
