@@ -135,6 +135,17 @@ struct GamesView: View {
             PreviewPanel(game: selection.first.flatMap { id in model.games.first { $0.id == id } })
             }
             HStack {
+                Menu("Find missing artwork and details") {
+                    Button("Selected games, save to library") { model.findDetails(selection, writeCard: false) }.disabled(selection.isEmpty)
+                    Button("Selected games, also put pictures on the card") { model.findDetails(selection, writeCard: true) }.disabled(selection.isEmpty || !model.isCard)
+                    Divider()
+                    Button("All games, save to library") { model.findDetails(nil, writeCard: false) }
+                    Button("All games, also put pictures on the card") { model.findDetails(nil, writeCard: true) }.disabled(!model.isCard)
+                }
+                .frame(width: 290)
+                Spacer()
+            }
+            HStack {
                 Button("Mark for removal") { model.removals.formUnion(selection) }.disabled(selection.isEmpty)
                 Button("Keep") { model.removals.subtract(selection) }.disabled(selection.isEmpty)
                 Spacer()
