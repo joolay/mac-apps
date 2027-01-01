@@ -39,7 +39,10 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 HStack {
-                    if model.busy { ProgressView().controlSize(.small) }
+                    if let p = model.progress {
+                        ProgressView(value: p).frame(width: 160)
+                        Button("Stop") { model.stopJob() }
+                    } else if model.busy { ProgressView().controlSize(.small) }
                     Text(updater.status.isEmpty ? model.message : updater.status).lineLimit(2).textSelection(.enabled)
                     Spacer()
                     Text(model.source).foregroundStyle(.secondary).lineLimit(1)
@@ -120,6 +123,7 @@ struct GamesView: View {
             Table(rows, selection: $selection) {
                 TableColumn("") { g in Image(systemName: model.removals.contains(g.id) ? "trash.fill" : "circle.fill")
                     .foregroundStyle(model.removals.contains(g.id) ? Color.red : Color.clear) }.width(22)
+                TableColumn("In library") { g in Text(model.inLibrary.contains(g.path) ? "✓" : "") }.width(70)
                 TableColumn("Name", value: \.name)
                 TableColumn("System", value: \.system).width(100)
                 TableColumn("Chinese name", value: \.chinese)
@@ -129,6 +133,8 @@ struct GamesView: View {
                 Button("Mark for removal") { model.removals.formUnion(selection) }.disabled(selection.isEmpty)
                 Button("Keep") { model.removals.subtract(selection) }.disabled(selection.isEmpty)
                 Spacer()
+                Button("Copy selected to library") { model.copyToLibrary(selection) }.disabled(selection.isEmpty)
+                Button("Copy all to library") { model.copyToLibrary(nil) }
                 Button("Add games to \(system == "All" ? "…" : system)") { model.addFiles(system: system) }.disabled(system == "All")
             }
         }
@@ -169,17 +175,48 @@ struct ChangesView: View {
 struct BackupsView: View {
     @EnvironmentObject var model: Model
     @State private var chosen: URL?
+    @State private var chosenCard: URL?
 
     var body: some View {
-        List(model.backups, id: \.self) { url in
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(url.deletingPathExtension().lastPathComponent)
-                Spacer()
-                Button("Restore…") { chosen = url }.disabled(!model.connected || model.busy)
+                Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected)
+                Button("Back up whole card") { model.backUpCard() }.disabled(!model.isCard)
+                Button("Show in Finder") { NSWorkspace.shared.open(model.library) }
+            }
+            .disabled(model.busy)
+            if !model.connected { Text("Open the card or console on the Console page to back up or restore.").foregroundStyle(.orange) }
+            List {
+                Section("Game list backups") {
+                    if model.backups.isEmpty { Text("None yet. One is made as soon as you open the card.").foregroundStyle(.secondary) }
+                    ForEach(model.backups, id: \.self) { url in
+                        HStack {
+                            Text(url.deletingPathExtension().lastPathComponent)
+                            Spacer()
+                            Button("Restore…") { chosen = url }.disabled(!model.connected || model.busy)
+                        }
+                    }
+                }
+                Section("Whole card backups") {
+                    if model.cardBackups.isEmpty { Text("None yet. This is the complete undo for the card.").foregroundStyle(.secondary) }
+                    ForEach(model.cardBackups, id: \.self) { url in
+                        HStack {
+                            Text(url.lastPathComponent)
+                            Spacer()
+                            Button("Put back…") { chosenCard = url }.disabled(!model.isCard || model.busy)
+                        }
+                    }
+                }
             }
         }
-        .confirmationDialog("Restore this catalogue?", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }), presenting: chosen) { url in
+        .padding()
+        .confirmationDialog("Restore this game list?", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }), presenting: chosen) { url in
             Button("Restore") { model.restore(url) }
+        }
+        .confirmationDialog("Put the card back to this backup?", isPresented: Binding(get: { chosenCard != nil }, set: { if !$0 { chosenCard = nil } }), presenting: chosenCard) { url in
+            Button("Put back") { model.putBack(url) }
+        } message: { _ in
+            Text("Missing and changed files are copied back from the backup, including the game list. Nothing on the card is deleted.")
         }
     }
 }
