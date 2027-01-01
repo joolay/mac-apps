@@ -97,6 +97,14 @@ enum Vault {
         return rel
     }
 
+    /// A file of the same system with exactly the same contents, whatever its name.
+    static func twin(of file: URL, in systemFolder: URL) -> URL? {
+        guard let wanted = size(file), let names = try? fm.contentsOfDirectory(atPath: systemFolder.path) else { return nil }
+        return names.sorted().filter { !$0.hasPrefix(".") && !$0.hasSuffix(".part") }
+            .map { systemFolder.appendingPathComponent($0) }
+            .first { $0 != file && size($0) == wanted && fm.contentsEqual(atPath: $0.path, andPath: file.path) }
+    }
+
     /// "x.zip", then "x (2).zip" and so on: the first name not taken.
     static func freeName(_ url: URL) -> URL {
         var result = url, n = 2

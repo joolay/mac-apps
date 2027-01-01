@@ -142,8 +142,8 @@ enum SelfTest {
             }
             let first = try Vault.importBackups([old], console: "c", into: imported, progress: { _, _ in }, stop: { false })
             precondition(first.copied == 1 && first.duplicates == 1, "backup import wrong")
-            let second = try Vault.importBackups([old], console: "c", into: imported, progress: { _, _ in }, stop: { false })
-            precondition(second.copied == 0 && second.already == 0, "backup imported twice")
+            let repeated = try Vault.importBackups([old], console: "c", into: imported, progress: { _, _ in }, stop: { false })
+            precondition(repeated.copied == 0 && repeated.already == 0, "backup imported twice")
             print("SELFTEST OK")
             exit(0)
         } catch {
