@@ -214,7 +214,7 @@ final class Model: ObservableObject {
             let r = try await Scraper.run(chosen, console: ps202, library: lib, card: card, writeCard: writeCard,
                                           progress: self.report, stop: { stop.stop })
             Artwork.clear()
-        artVersion += 1
+        self.artVersion += 1
             self.refreshLibrary()
             self.note((stop.stop ? "Stopped. " : "") + "Found \(r.pictures) pictures and details for \(r.details) games. \(r.notFound) had no match." +
                       (r.failed > 0 ? " \(r.failed) pictures didn't download or save." : ""))
