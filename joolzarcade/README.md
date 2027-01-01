@@ -8,6 +8,9 @@ Native Intel Mac app that manages the game catalogue of retro handhelds. No game
 2. Mark games to remove, add game files, then save. The old catalogue is backed up first.
 3. Put the card in the console, connect it and press "Reload menu on console".
 
+Undo: the game list is backed up when first opened. The Backups page can copy the whole card and put it back, and
+games can be copied into the Mac library. The console's internal favourites, history and settings can't be backed up.
+
 How the reload works: when the card holds `gameconsole.db.state`, the menu app (`com.xugame.gameconsoleMenu`) imports
 the card's `gameconsole.db` if it has no catalogue of its own. Reload clears that app's data and starts it again.
 

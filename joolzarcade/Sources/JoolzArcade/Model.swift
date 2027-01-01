@@ -13,6 +13,9 @@ final class Model: ObservableObject {
     @Published var busy = false
     @Published var adbReady = ADB.find() != nil
     @Published var needsReload = false
+    @Published var progress: Double?
+    @Published var inLibrary: Set<String> = []
+    private let stopFlag = StopFlag()
     @Published var library: URL
     @Published var wifiAddress: String { didSet { UserDefaults.standard.set(wifiAddress, forKey: "wifiAddress") } }
 
@@ -21,6 +24,8 @@ final class Model: ObservableObject {
 
     var systems: [String] { Array(Set(games.map(\.system))).sorted() }
     var connected: Bool { store != nil }
+    var isCard: Bool { store is CardStore }
+    var gamesFolder: URL { library.appendingPathComponent("Games") }
     var pending: Int { removals.count + additions.count }
 
     init() {
@@ -39,8 +44,9 @@ final class Model: ObservableObject {
         guard !busy else { return }
         busy = true; note(title)
         Task {
+            stopFlag.stop = false
             do { try await work() } catch { note(error.localizedDescription) }
-            busy = false
+            busy = false; progress = nil
         }
     }
 
@@ -88,7 +94,21 @@ final class Model: ObservableObject {
         }
         store = s; source = s.title; games = list; loadedHash = digest
         removals = []; additions = []
-        note("\(list.count) games loaded.")
+        Artwork.clear()
+        // Keep a copy of every catalogue as first seen, so there is always something to go back to.
+        let lib = library
+        let saved = try await Self.background { () -> Bool in
+            let folder = lib.appendingPathComponent("Backups")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let have = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            if try have.contains(where: { try $0.pathExtension == "db" && Self.hash($0) == digest }) { return false }
+            let local = Self.temp()
+            try s.get("gameconsole.db", to: local)
+            try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()).db"))
+            return true
+        }
+        refreshLibrary()
+        note("\(list.count) games loaded." + (saved ? " The game list was backed up." : ""))
     }
 
     // MARK: Editing
@@ -152,6 +172,89 @@ final class Model: ObservableObject {
         }
     }
 
+    // MARK: Library and full backups
+
+    func artwork(_ game: Game, size: Int, fetch: Bool) async -> NSImage? {
+        // Don't talk to the console while a copy or save is running.
+        await Artwork.find(game, library: gamesFolder, store: store, size: size, fetch: fetch && !busy)
+    }
+
+    func stopJob() { stopFlag.stop = true }
+
+    private nonisolated func report(_ done: Int, _ total: Int) {
+        guard done % 20 == 0 || done == total else { return }
+        Task { @MainActor in self.progress = Double(done) / Double(max(total, 1)) }
+    }
+
+    func refreshLibrary() {
+        let folder = gamesFolder
+        Task {
+            inLibrary = (try? await Self.background { Set(try Vault.files(in: folder)) }) ?? []
+        }
+    }
+
+    func copyToLibrary(_ ids: Set<Int>?) {
+        guard let s = store else { return }
+        let chosen = ids.map { set in games.filter { set.contains($0.id) } } ?? games
+        let folder = gamesFolder, stop = stopFlag
+        job("Copying \(chosen.count) games to your library…") {
+            let result = try await Self.background {
+                try Vault.copyToLibrary(chosen, from: s, into: folder, progress: self.report, stop: { stop.stop })
+            }
+            self.refreshLibrary()
+            self.note((stop.stop ? "Stopped. " : "") + "\(result.copied) games copied to your library." +
+                      (result.missing > 0 ? " \(result.missing) are listed but their files aren't on the card." : ""))
+        }
+    }
+
+    func backUpCatalogue() {
+        guard let s = store else { return }
+        let folder = library.appendingPathComponent("Backups")
+        job("Backing up the game list…") {
+            try await Self.background {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let local = Self.temp()
+                try s.get("gameconsole.db", to: local)
+                try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()).db"))
+            }
+            self.note("Game list backed up.")
+        }
+    }
+
+    func backUpCard() {
+        guard let card = (store as? CardStore)?.root else { note("Put the card in your Mac and open it first."); return }
+        let folder = library.appendingPathComponent("Card backups/\(Self.stamp())"), stop = stopFlag
+        job("Backing up the whole card. This takes a while…") {
+            try await Self.background {
+                try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Vault.backUpCard(card, to: folder, progress: self.report, stop: { stop.stop })
+            }
+            self.note("Whole card backed up.")
+        }
+    }
+
+    var cardBackups: [URL] {
+        let folder = library.appendingPathComponent("Card backups")
+        let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        return found.filter { $0.pathExtension != "unfinished" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    func putBack(_ backup: URL) {
+        guard let s = store, let card = (store as? CardStore)?.root else { note("Put the card in your Mac and open it first."); return }
+        job("Putting the card back as it was…") {
+            let count = try await Self.background {
+                let n = try Vault.putBack(backup, to: card, progress: self.report)
+                let flag = Self.temp()
+                try Data().write(to: flag)
+                try s.put(flag, to: "gameconsole.db.state")
+                return n
+            }
+            try await self.load(s)
+            self.needsReload = true
+            self.note("\(count) files put back from \(backup.lastPathComponent).")
+        }
+    }
+
     // MARK: Backups
 
     var backups: [URL] {
@@ -172,10 +275,17 @@ final class Model: ObservableObject {
                 let flag = Self.temp()
                 try Data().write(to: flag)
                 try s.put(flag, to: "gameconsole.db.state")
+                let removed = lib.appendingPathComponent("Removed")
+                let bins = ((try? FileManager.default.contentsOfDirectory(at: removed, includingPropertiesForKeys: nil)) ?? [])
+                    .sorted { $0.lastPathComponent > $1.lastPathComponent }
+                var folders = [lib.appendingPathComponent("Games")] + bins
+                folders += (try? FileManager.default.contentsOfDirectory(at: lib.appendingPathComponent("Card backups"), includingPropertiesForKeys: nil, options: .skipsHiddenFiles))?
+                    .filter { $0.pathExtension != "unfinished" } ?? []
+                _ = try Vault.replaceMissing(try Catalog.load(backup), on: s, from: folders)
             }
             try await self.load(s)
             self.needsReload = true
-            self.note("Backup restored. Removed game files are in the Removed folder if you need them back.")
+            self.note("Game list restored, and any missing game files were put back from your library.")
         }
     }
 
@@ -267,3 +377,6 @@ final class Model: ObservableObject {
         }
     }
 }
+
+/// Lets a long copy be stopped from the window.
+final class StopFlag: @unchecked Sendable { var stop = false }

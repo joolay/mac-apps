@@ -30,6 +30,25 @@ enum SelfTest {
             try card.put(rom, to: "roms/nes/It's new.zip")
             precondition(card.exists("roms/nes/It's new.zip"), "file not copied")
             precondition(AdbStore.quote("It's") == "'It'\\''s'", "bad quoting")
+
+            // Undo: back up the card, damage it, then put it back.
+            let root = card.root
+            try card.put(db, to: "gameconsole.db")
+            let snapshot = dir.appendingPathComponent("snapshot")
+            try Vault.backUpCard(root, to: snapshot, progress: { _, _ in }, stop: { false })
+            try card.delete("roms/nes/It's new.zip")
+            try Data("y".utf8).write(to: root.appendingPathComponent("gameconsole.db"))
+            let restored = try Vault.putBack(snapshot, to: root, progress: { _, _ in })
+            precondition(restored == 2, "put back \(restored) files, expected 2")
+            precondition(fm.contentsEqual(atPath: db.path, andPath: root.appendingPathComponent("gameconsole.db").path), "catalogue not restored")
+            let listed = try Catalog.load(db).filter { $0.name == "It's new" }
+            let lib = dir.appendingPathComponent("library")
+            let copied = try Vault.copyToLibrary(listed, from: card, into: lib, progress: { _, _ in }, stop: { false })
+            precondition(copied.copied == 1 && copied.missing == 0, "library copy failed")
+            try card.delete("roms/nes/It's new.zip")
+            let returned = try Vault.replaceMissing(listed, on: card, from: [lib])
+            precondition(returned == 1, "file not returned from library")
+            precondition(card.exists("roms/nes/It's new.zip"), "file still missing")
             print("SELFTEST OK")
             exit(0)
         } catch {
