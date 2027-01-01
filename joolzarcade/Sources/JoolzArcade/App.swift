@@ -46,6 +46,7 @@ struct JoolzArcadeApp: App {
                     if CommandLine.arguments.contains("--uitest") { model.openDemo(); return }
                     updater.start(isBusy: { model.busy || model.pending > 0 })
                     CrashReports.offer()
+                    model.reopenCard()
                 }
         }
     }

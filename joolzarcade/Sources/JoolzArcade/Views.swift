@@ -215,6 +215,13 @@ struct BackupsView: View {
                     }
                 }
                 Section("Whole card backups") {
+                    if model.hasUnfinishedBackup && !model.busy {
+                        HStack {
+                            Text("A backup didn't finish and can't be used yet.").foregroundStyle(.orange)
+                            Spacer()
+                            Button("Continue it") { model.backUpCard() }.disabled(!model.isCard)
+                        }
+                    }
                     if model.cardBackups.isEmpty { Text("None yet. This is the complete undo for the card.").foregroundStyle(.secondary) }
                     ForEach(model.cardBackups, id: \.self) { url in
                         HStack {

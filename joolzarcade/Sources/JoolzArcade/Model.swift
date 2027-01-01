@@ -75,7 +75,15 @@ final class Model: ObservableObject {
         panel.message = "Choose the console's SD card (the drive that holds gameconsole.db)"
         panel.directoryURL = URL(fileURLWithPath: "/Volumes")
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        UserDefaults.standard.set(url.path, forKey: "card")
         open(CardStore(root: url))
+    }
+
+    /// Opens the card used last time, if it's still in the Mac.
+    func reopenCard() {
+        guard store == nil, !busy, let path = UserDefaults.standard.string(forKey: "card"),
+              FileManager.default.fileExists(atPath: path + "/gameconsole.db") else { return }
+        open(CardStore(root: URL(fileURLWithPath: path)))
     }
 
     /// Used by the build: show a made-up card on the Games screen, then quit.
@@ -214,7 +222,7 @@ final class Model: ObservableObject {
             let r = try await Scraper.run(chosen, console: ps202, library: lib, card: card, writeCard: writeCard,
                                           progress: self.report, stop: { stop.stop })
             Artwork.clear()
-        self.artVersion += 1
+            self.artVersion += 1
             self.refreshLibrary()
             self.note((stop.stop ? "Stopped. " : "") + "Found \(r.pictures) pictures and details for \(r.details) games. \(r.notFound) had no match." +
                       (r.failed > 0 ? " \(r.failed) pictures didn't download or save." : ""))
@@ -274,6 +282,13 @@ final class Model: ObservableObject {
             }
             self.note("Whole card backed up.")
         }
+    }
+
+    /// A card backup that was stopped or hit an error. The next backup carries on from it.
+    var hasUnfinishedBackup: Bool {
+        let folder = library.appendingPathComponent("Card backups")
+        let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        return found.contains { $0.pathExtension == "unfinished" }
     }
 
     var cardBackups: [URL] {
