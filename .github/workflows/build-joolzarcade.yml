@@ -1,0 +1,49 @@
+name: Build JoolzArcade (Mac)
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**', 'main']
+    paths: ['joolzarcade/**', '.github/workflows/build-joolzarcade.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: joolzarcade
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Intel app
+        run: |
+          export VERSION="$(tr -d '[:space:]' < VERSION)"
+          set +e
+          ./build-app.sh 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then
+            grep -E "error:" build.log | sort -u | head -25 | while IFS= read -r l; do echo "::error::${l//$'\n'/ }"; done
+            exit $rc
+          fi
+      - name: Check it is Intel and edits a catalogue correctly
+        run: |
+          lipo -info JoolzArcade.app/Contents/MacOS/JoolzArcade
+          if ! arch -x86_64 JoolzArcade.app/Contents/MacOS/JoolzArcade --selftest > test.log 2>&1; then
+            tail -5 test.log | while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          fi
+          cat test.log
+      - name: Zip the app
+        run: ditto -c -k --keepParent JoolzArcade.app JoolzArcade-intel.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JoolzArcade-intel
+          path: joolzarcade/JoolzArcade-intel.zip
+      - name: Publish the release (main only, once per version)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(tr -d '[:space:]' < VERSION)"; TAG="joolzarcade-v$V"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG already released"; else
+            gh release create "$TAG" JoolzArcade-intel.zip --target "$GITHUB_SHA" --title "JoolzArcade $V" --notes "Intel Mac app. It updates itself from releases like this one."
+          fi
