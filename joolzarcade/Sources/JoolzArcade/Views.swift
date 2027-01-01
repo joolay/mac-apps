@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case console = "Console", games = "Games", changes = "Changes", backups = "Backups", settings = "Settings"
+    case console = "Console", games = "Games", support = "Support files", changes = "Changes", backups = "Backups", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .console: return "gamecontroller"
         case .games: return "square.grid.2x2"
         case .changes: return "checklist"
+        case .support: return "folder"
         case .backups: return "clock.arrow.circlepath"
         case .settings: return "gearshape"
         }
@@ -32,6 +33,7 @@ struct ContentView: View {
                     case .console: ConsoleView()
                     case .games: GamesView()
                     case .changes: ChangesView()
+                    case .support: SupportView()
                     case .backups: BackupsView()
                     case .settings: SettingsView()
                     }
@@ -195,12 +197,14 @@ struct BackupsView: View {
     @EnvironmentObject var model: Model
     @State private var chosen: URL?
     @State private var chosenCard: URL?
+    @State private var chosenConsole: URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected)
                 Button("Back up whole card") { model.backUpCard() }.disabled(!model.isCard)
+                Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady)
                 Button("Show in Finder") { NSWorkspace.shared.open(model.library) }
             }
             .disabled(model.busy)
@@ -213,6 +217,16 @@ struct BackupsView: View {
                             Text(url.deletingPathExtension().lastPathComponent)
                             Spacer()
                             Button("Restore…") { chosen = url }.disabled(!model.connected || model.busy)
+                        }
+                    }
+                }
+                Section("Console backups (emulator cores, internal files and apps)") {
+                    if model.consoleBackups.isEmpty { Text("None yet. Connect the console by cable and press Back up console.").foregroundStyle(.secondary) }
+                    ForEach(model.consoleBackups, id: \.self) { url in
+                        HStack {
+                            Text(url.lastPathComponent)
+                            Spacer()
+                            Button("Copy back…") { chosenConsole = url }.disabled(!model.adbReady || model.busy)
                         }
                     }
                 }
@@ -238,6 +252,11 @@ struct BackupsView: View {
         .padding()
         .confirmationDialog("Restore this game list?", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }), presenting: chosen) { url in
             Button("Restore") { model.restore(url) }
+        }
+        .confirmationDialog("Copy these files back to the console?", isPresented: Binding(get: { chosenConsole != nil }, set: { if !$0 { chosenConsole = nil } }), presenting: chosenConsole) { url in
+            Button("Copy back") { model.restoreConsole(url) }
+        } message: { _ in
+            Text("Files on the console's storage are overwritten with the backup's copies. Nothing is deleted, and the apps are not reinstalled.")
         }
         .confirmationDialog("Put the card back to this backup?", isPresented: Binding(get: { chosenCard != nil }, set: { if !$0 { chosenCard = nil } }), presenting: chosenCard) { url in
             Button("Put back") { model.putBack(url) }
