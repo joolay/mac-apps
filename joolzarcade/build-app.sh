@@ -12,6 +12,7 @@ for sz in 16 32 128 256 512; do
   sips -z $sz $sz icon/icon-1024.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
   sips -z $((sz*2)) $((sz*2)) icon/icon-1024.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
 done
+[ -f companion/companion.apk ] && cp companion/companion.apk "$APP/Contents/Resources/companion.apk"
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>

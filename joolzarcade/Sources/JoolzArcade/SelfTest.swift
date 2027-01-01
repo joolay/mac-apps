@@ -23,6 +23,38 @@ enum SelfTest {
         return dir
     }
 
+    /// Talks to the companion's server running on the build machine: port, pairing code, folder it serves.
+    static func wifi(_ args: [String]) -> Never {
+        do {
+            let fm = FileManager.default
+            let root = URL(fileURLWithPath: args[2]), dir = fm.temporaryDirectory.appendingPathComponent("ja-wifi-\(UUID().uuidString)")
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let s = WifiStore(host: "127.0.0.1", port: UInt16(args[0])!, token: args[1])
+            let info = try s.info()
+            precondition(info.version == "test" && info.writable, "info wrong")
+            let data = Data((0..<3_000_000).map { UInt8($0 % 251) })
+            let source = dir.appendingPathComponent("source"), back = dir.appendingPathComponent("back")
+            try data.write(to: source)
+            let rel = "roms/nes/Wi-Fi test (中文) & more.nes"
+            precondition(try !s.exists(rel), "should not exist")
+            try s.put(source, to: rel)
+            try s.put(source, to: rel)
+            precondition(try s.exists(rel), "not saved")
+            precondition(fm.contents(atPath: root.appendingPathComponent(rel).path) == data, "saved wrongly")
+            try s.get(rel, to: back)
+            precondition(fm.contents(atPath: back.path) == data, "read wrongly")
+            try s.delete(rel)
+            precondition(try !s.exists(rel), "not removed")
+            precondition((try? s.put(source, to: "../outside")) == nil, "escaped the card")
+            precondition((try? WifiStore(host: s.host, port: s.port, token: String(repeating: "0", count: 32)).exists("x")) == nil, "wrong code accepted")
+            print("WIFITEST OK")
+            exit(0)
+        } catch {
+            print("error: wifi test: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
     static func run() -> Never {
         do {
             let fm = FileManager.default

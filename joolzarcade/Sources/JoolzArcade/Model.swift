@@ -25,6 +25,8 @@ final class Model: ObservableObject {
     private var store: Store?
     private var loadedHash = ""
     private var wantsImport = false
+    private var lastBeacon = Date.distantPast
+    @Published var companion: (host: String, port: UInt16)?
 
     var systems: [String] { Array(Set(games.map(\.system))).sorted() }
     var connected: Bool { store != nil }
@@ -474,6 +476,62 @@ final class Model: ObservableObject {
                 return "Bluetooth didn't switch on. Either the request wasn't accepted on the console or there is no radio. (\(lines))"
             }
             self.note(result)
+        }
+    }
+
+    // MARK: The Wi-Fi companion
+
+    private var pairingToken: String {
+        if let t = UserDefaults.standard.string(forKey: "pairing"), t.count >= 32 { return t }
+        let t = (0..<32).map { _ in String(format: "%x", Int.random(in: 0..<16)) }.joined()
+        UserDefaults.standard.set(t, forKey: "pairing")
+        return t
+    }
+
+    /// Watches for the console announcing itself. It counts as offline after 12 quiet seconds.
+    func watchForConsole() {
+        Beacon.listen { host, port in
+            Task { @MainActor in
+                self.lastBeacon = Date()
+                if self.companion?.host != host || self.companion?.port != port { self.companion = (host, port) }
+            }
+        }
+        Task {
+            while true {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if companion != nil && Date().timeIntervalSince(lastBeacon) > 12 { companion = nil }
+            }
+        }
+    }
+
+    func installCompanion() {
+        guard let adb = ADB.find() else { note("Install adb first."); return }
+        guard let apk = Bundle.main.url(forResource: "companion", withExtension: "apk") else { note("This copy of JoolzArcade has no companion app inside."); return }
+        let token = pairingToken
+        job("Installing the companion on the console…") {
+            try await Self.background {
+                let serial = try adb.console()
+                _ = try? adb.run(["-s", serial, "uninstall", "za.co.joolay.companion"])
+                let reply = try adb.run(["-s", serial, "install", apk.path])
+                guard reply.contains("Success") else { throw ArcadeError("The console wouldn't install it: \(reply)") }
+                _ = try adb.run(["-s", serial, "shell", "am", "start", "-n", "za.co.joolay.companion/.MainActivity", "-e", "token", token])
+            }
+            self.note("Companion installed and started. The console's screen says whether the card can be written over Wi-Fi.")
+        }
+    }
+
+    func openOverWifi() {
+        guard let c = companion else { note("The console isn't announcing itself. Check it's awake and on your Wi-Fi."); return }
+        let s = WifiStore(host: c.host, port: c.port, token: pairingToken)
+        job("Connecting to the console over Wi-Fi…") {
+            let (info, crash) = try await Self.background { (try s.info(), try s.crashReport()) }
+            if !crash.isEmpty { self.log.append("Companion crash report:\n" + crash) }
+            try await self.load(s)
+            var text = "\(self.games.count) games loaded over Wi-Fi."
+            if !info.writable { text += " The console doesn't allow the companion to write to its card, so save changes with the card or cable." }
+            if info.version != (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") { text += " The companion is version \(info.version): install it again by cable to update it." }
+            if !crash.isEmpty { text += " The companion had crashed; Settings → Copy activity log has the report." }
+            self.note(text)
         }
     }
 

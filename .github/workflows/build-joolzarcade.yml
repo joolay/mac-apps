@@ -14,6 +14,13 @@ jobs:
         working-directory: joolzarcade
     steps:
       - uses: actions/checkout@v4
+      - name: Build the console companion
+        run: |
+          if ! ./companion/build.sh > apk.log 2>&1; then
+            tail -8 apk.log | while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          fi
+          cat apk.log
       - name: Build Intel app
         run: |
           export VERSION="$(tr -d '[:space:]' < VERSION)"
@@ -40,6 +47,19 @@ jobs:
             exit 1
           fi
           cat ui.log
+      - name: Talk to the companion's server
+        run: |
+          mkdir -p /tmp/host /tmp/card
+          javac -d /tmp/host companion/src/za/co/joolay/companion/Server.java companion/test/HostServer.java
+          TOKEN=0123456789abcdef0123456789abcdef
+          java -cp /tmp/host HostServer /tmp/card $TOKEN 47999 > server.log 2>&1 &
+          sleep 3
+          if ! arch -x86_64 JoolzArcade.app/Contents/MacOS/JoolzArcade --wifitest 47999 $TOKEN /tmp/card > wifi.log 2>&1; then
+            tail -5 wifi.log server.log | while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          fi
+          cat wifi.log
+          test -f JoolzArcade.app/Contents/Resources/companion.apk
       - name: Zip the app
         run: ditto -c -k --keepParent JoolzArcade.app JoolzArcade-intel.zip
       - uses: actions/upload-artifact@v4
