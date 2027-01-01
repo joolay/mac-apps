@@ -41,6 +41,7 @@ struct ContentView: View {
                 HStack {
                     if let p = model.progress {
                         ProgressView(value: p).frame(width: 160)
+                        Text("\(Int(min(max(p, 0), 1) * 100))%").monospacedDigit()
                         Button("Stop") { model.stopJob() }
                     } else if model.busy { ProgressView().controlSize(.small) }
                     Text(updater.status.isEmpty ? model.message : updater.status).lineLimit(2).textSelection(.enabled)
