@@ -17,7 +17,7 @@ enum Page: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @EnvironmentObject var model: Model
     @EnvironmentObject var updater: Updater
-    @State private var page: Page = .console
+    @State private var page: Page = CommandLine.arguments.contains("--uitest") ? .games : .console
 
     var body: some View {
         NavigationSplitView {

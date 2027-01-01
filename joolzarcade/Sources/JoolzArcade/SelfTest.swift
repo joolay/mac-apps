@@ -2,6 +2,27 @@ import Foundation
 
 /// Run by the build: edits a made-up catalogue and card, and fails the build if the result is wrong.
 enum SelfTest {
+    static func schema(_ d: Database) throws {
+        try d.run("CREATE TABLE game_data_bean (game_id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, game_details_path TEXT, game_details_icon_path TEXT, game_play_time INTEGER NOT NULL, game_scanline_value INTEGER NOT NULL DEFAULT 0, game_recommend_type TEXT, game_name TEXT, base_tf_card_path TEXT, game_net_path TEXT, game_icon_net_path TEXT, image TEXT, video_id INTEGER NOT NULL, timer TEXT, zh_CN TEXT, en_US TEXT, zh_TW TEXT, xml_path TEXT, ko_KR TEXT, game_type_id INTEGER NOT NULL, game_is_mall INTEGER NOT NULL DEFAULT false, game_is_collected INTEGER NOT NULL DEFAULT false, game_type_name TEXT, game_name_tag TEXT, game_name_pin_yin TEXT)")
+        try d.run("CREATE TABLE collect_game_table (collect_game_id INTEGER)")
+        try d.run("CREATE TABLE recent_game (recent_game_id INTEGER)")
+    }
+
+    /// A made-up card with artwork, for opening the Games screen during the build.
+    static func demoCard() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ja-demo-\(UUID().uuidString)")
+        let images = dir.appendingPathComponent("roms/nes/images")
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        let d = try Database(dir.appendingPathComponent("gameconsole.db"), create: true)
+        try schema(d)
+        let pixel = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpKIQAAAABJRU5ErkJggg==")!
+        for i in 1...60 {
+            try d.run("INSERT INTO game_data_bean (game_details_path, game_play_time, video_id, timer, en_US, zh_CN, game_type_id, game_type_name) VALUES (?,0,0,'nes',?,'x',11,'nes')", ["roms/nes/g\(i).nes", "Game \(i)"])
+            try pixel.write(to: images.appendingPathComponent("g\(i).png"))
+        }
+        return dir
+    }
+
     static func run() -> Never {
         do {
             let fm = FileManager.default
@@ -10,9 +31,7 @@ enum SelfTest {
             let db = dir.appendingPathComponent("gameconsole.db")
             do {
                 let d = try Database(db, create: true)
-                try d.run("CREATE TABLE game_data_bean (game_id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, game_details_path TEXT, game_details_icon_path TEXT, game_play_time INTEGER NOT NULL, game_scanline_value INTEGER NOT NULL DEFAULT 0, game_recommend_type TEXT, game_name TEXT, base_tf_card_path TEXT, game_net_path TEXT, game_icon_net_path TEXT, image TEXT, video_id INTEGER NOT NULL, timer TEXT, zh_CN TEXT, en_US TEXT, zh_TW TEXT, xml_path TEXT, ko_KR TEXT, game_type_id INTEGER NOT NULL, game_is_mall INTEGER NOT NULL DEFAULT false, game_is_collected INTEGER NOT NULL DEFAULT false, game_type_name TEXT, game_name_tag TEXT, game_name_pin_yin TEXT)")
-                try d.run("CREATE TABLE collect_game_table (collect_game_id INTEGER)")
-                try d.run("CREATE TABLE recent_game (recent_game_id INTEGER)")
+                try schema(d)
                 for (name, runner) in [("a.nes", "nes"), ("b.zip", "nesh"), ("c.zip", "nesh")] {
                     try d.run("INSERT INTO game_data_bean (game_details_path, game_play_time, video_id, timer, en_US, game_type_id, game_type_name) VALUES (?,0,0,?,?,11,'nes')", ["roms/nes/\(name)", runner, name])
                 }

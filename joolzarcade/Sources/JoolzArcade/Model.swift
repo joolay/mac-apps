@@ -76,6 +76,18 @@ final class Model: ObservableObject {
         open(CardStore(root: url))
     }
 
+    /// Used by the build: show a made-up card on the Games screen, then quit.
+    func openDemo() {
+        guard let card = try? SelfTest.demoCard() else { exit(1) }
+        library = card.appendingPathComponent("library")
+        open(CardStore(root: card))
+        Task {
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard games.count == 60 else { print("error: demo card didn't load: \(message)"); exit(1) }
+            print("UITEST OK"); exit(0)
+        }
+    }
+
     func connectConsole() {
         guard let adb = ADB.find() else { note("Install adb first."); return }
         job("Looking for the console…") {
