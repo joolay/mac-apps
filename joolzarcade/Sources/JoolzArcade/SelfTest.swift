@@ -129,6 +129,8 @@ enum SelfTest {
             try Support.remove("System/sub", card: sc, keep: keep)
             precondition(!fm.fileExists(atPath: sc.appendingPathComponent("System/sub").path), "not removed")
             precondition(fm.fileExists(atPath: keep.appendingPathComponent("System/sub/.hidden").path), "hidden file lost")
+            precondition(Model.wifiIP("lo UP 127.0.0.1/8 0x49 00:00\nwlan0    UP    192.168.31.219/24  0x00001043 aa:bb") == "192.168.31.219", "netcfg not read")
+            precondition(Model.wifiIP("wlan0 DOWN 0.0.0.0/0 0x1002 aa:bb") == nil, "down Wi-Fi accepted")
             print("SELFTEST OK")
             exit(0)
         } catch {
