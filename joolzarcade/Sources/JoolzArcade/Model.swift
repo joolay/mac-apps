@@ -775,6 +775,36 @@ final class Model: ObservableObject {
         }
     }
 
+    /// Tries the companion link and, with the cable in, asks the console what it is doing. The result is copied.
+    func checkWifi() {
+        let seen = companion, token = pairingToken, version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        job("Checking the Wi-Fi link…") {
+            let report = await Task.detached { () -> String in
+                var lines = ["JoolzArcade \(version) Wi-Fi check",
+                             "Mac: " + Host.current().addresses.filter { $0.contains(".") && !$0.hasPrefix("127.") }.joined(separator: ", ")]
+                if let c = seen {
+                    lines.append("Console announces itself at \(c.host):\(c.port)")
+                    do {
+                        let info = try WifiStore(host: c.host, port: c.port, token: token).info()
+                        lines.append("Link works. Companion \(info.version), card writable: \(info.writable)")
+                    } catch { lines.append("Link failed: \(error.localizedDescription)") }
+                } else { lines.append("No announcement from the console.") }
+                if let adb = ADB.find(), let serial = try? adb.console() {
+                    for command in ["dumpsys package za.co.joolay.companion | grep versionName", "netstat | grep 4785",
+                                    "ps | grep joolay", "logcat -d -t 60 -s joolzarcade AndroidRuntime"] {
+                        let reply = (try? adb.run(["-s", serial, "shell", command])) ?? "(failed)"
+                        lines.append("$ \(command)\n\(reply.suffix(3000))")
+                    }
+                } else { lines.append("No cable connected, so the console itself wasn't asked.") }
+                return lines.joined(separator: "\n")
+            }.value
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(report, forType: .string)
+            self.log.append(report)
+            self.note("Wi-Fi check copied. Paste it to Claude. " + (report.split(separator: "\n").first { $0.hasPrefix("Link") }.map(String.init) ?? ""))
+        }
+    }
+
     func removeCompanion() {
         guard let adb = ADB.find() else { note("Install adb first."); return }
         job("Removing the companion from the console…") {

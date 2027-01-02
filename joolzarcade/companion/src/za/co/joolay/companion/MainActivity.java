@@ -12,12 +12,15 @@ public class MainActivity extends Activity {
         String token = getIntent().getStringExtra("token");
         if (token != null) getSharedPreferences("pairing", MODE_PRIVATE).edit().putString("token", token).commit();
         startService(new Intent(this, CompanionService.class));
-        TextView text = new TextView(this);
+        final TextView text = new TextView(this);
         text.setTextSize(20);
         text.setPadding(30, 30, 30, 30);
         text.setText("JoolzArcade companion is running.\n\nCard can be written over Wi-Fi: "
                 + (CompanionService.server(this).writable() ? "yes" : "no")
                 + "\n\nIt starts by itself with the console. Press back to leave.");
         setContentView(text);
+        text.postDelayed(new Runnable() {
+            public void run() { text.append("\n\nWaiting for the Mac: " + (CompanionService.listening ? "yes" : "no")); }
+        }, 1500);
     }
 }

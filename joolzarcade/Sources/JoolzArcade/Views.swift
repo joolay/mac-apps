@@ -102,6 +102,7 @@ struct ConsoleView: View {
                 Label("No console seen on your Wi-Fi", systemImage: "circle").foregroundStyle(.secondary)
             }
             Button("Install companion on the console (cable)") { model.installCompanion() }.disabled(!model.adbReady)
+            Button("Check the Wi-Fi link (plug the cable in too if you can)") { model.checkWifi() }
             Button("Remove companion from the console…", role: .destructive) { confirmRemove = true }.disabled(!model.adbReady)
             Text("It starts with the console and is all you need to manage games over Wi-Fi. Installing and removing it need the cable.")
         }

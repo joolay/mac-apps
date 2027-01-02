@@ -52,15 +52,28 @@ struct WifiStore: Store {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
         var ok = started == 0
-        if !ok && errno == EINPROGRESS {
+        var reason = ok ? 0 : errno
+        if !ok && reason == EINPROGRESS {
             var wait = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
             var error: Int32 = 0
             var length = socklen_t(MemoryLayout<Int32>.size)
-            ok = poll(&wait, 1, 5000) == 1 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0
+            let answered = poll(&wait, 1, 5000) == 1 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0
+            ok = answered && error == 0
+            reason = answered ? error : ETIMEDOUT
         }
-        guard ok else { close(fd); throw ArcadeError("The console at \(host) didn't answer. Is it awake and on your Wi-Fi?") }
+        guard ok else { close(fd); throw ArcadeError("Couldn't connect to the console at \(host):\(port). \(Self.why(reason))") }
         _ = fcntl(fd, F_SETFL, flags)
         return fd
+    }
+
+    static func why(_ code: Int32) -> String {
+        switch code {
+        case EHOSTUNREACH, ENETUNREACH, EPERM:
+            return "The Mac blocked or couldn't route it (error \(code)). In System Settings → Privacy & Security → Local Network, switch JoolzArcade off and on, then reopen it."
+        case ECONNREFUSED: return "The console answered but the companion isn't listening (error \(code)). Restart the console, or install the companion again."
+        case ETIMEDOUT: return "No answer in 5 seconds (error \(code)). Wake the console and check it's on the same Wi-Fi."
+        default: return "\(String(cString: strerror(code))) (error \(code))."
+        }
     }
 
     private func send(_ fd: Int32, _ data: Data) throws {
