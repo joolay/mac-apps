@@ -25,3 +25,4 @@ Next: play games on the Mac with RetroArch, then the y3506 R36S clone and the Ga
 - 0.8.0: device picker with pictures and Add device; cards are recognised (Android menu, EASYROMS folders, RetroArch stick), opened automatically and remember their settings; the library shows without a device.
 - 0.8.1: one Connect over Wi-Fi button (the companion); wireless debugging in its own section; remove the companion; a Wi-Fi link check and clearer connection errors.
 - 0.9.0: Non-English category; adult and strong violence flags (from names) with review and removal; no Chinese names in the list view.
+- 0.9.1: Wi-Fi check also tests the connection from the console side and the Mac network route.

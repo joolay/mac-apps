@@ -820,7 +820,25 @@ final class Model: ObservableObject {
                         let reply = (try? adb.run(["-s", serial, "shell", command])) ?? "(failed)"
                         lines.append("$ \(command)\n\(reply.suffix(3000))")
                     }
+                    // Can the console reach the Mac? And does that let the Mac find the console?
+                    let mine = Host.current().addresses.filter { $0.hasPrefix("192.168.") || $0.hasPrefix("10.") || $0.hasPrefix("172.") }
+                    for address in mine {
+                        let reply = (try? adb.run(["-s", serial, "shell", "ping -c 3 -W 2 \(address)"])) ?? "(failed)"
+                        lines.append("$ console: ping \(address)\n\(reply.suffix(600))")
+                    }
+                    if let c = seen {
+                        do {
+                            _ = try WifiStore(host: c.host, port: c.port, token: token).info()
+                            lines.append("Second try: link works.")
+                        } catch { lines.append("Second try failed: \(error.localizedDescription)") }
+                    }
                 } else { lines.append("No cable connected, so the console itself wasn't asked.") }
+                if let c = seen {
+                    for (path, args) in [("/sbin/ping", ["-c", "3", "-t", "5", c.host]), ("/usr/sbin/arp", ["-n", c.host]), ("/sbin/route", ["-n", "get", c.host])] {
+                        let reply = (try? shell(path, args))?.out ?? "(failed)"
+                        lines.append("$ mac: \((path as NSString).lastPathComponent) \(args.joined(separator: " "))\n\(reply.suffix(600))")
+                    }
+                }
                 return lines.joined(separator: "\n")
             }.value
             NSPasteboard.general.clearContents()
