@@ -868,6 +868,11 @@ final class Model: ObservableObject {
             _ = try await Self.background {
                 try VamanOS.run(["doctor"], adb: adb.path, serial: serial, python: python, onPrompt: { _ in false }, say: self.say, stop: { stop.stop })
             }
+            // vamanOS's own installer stages RetroArch's APK on the card before it lays out the
+            // rest of its folders, so on a freshly-restored stock console the install fails
+            // pushing to a "cache" folder that doesn't exist yet. Make the one empty folder it
+            // will need a step later; nothing else about the installer changes.
+            _ = try? await Self.background { try adb.run(["-s", serial, "shell", "mkdir", "-p", "/storage/sdcard1/ps202/cache"]) }
             self.say("Ready. Confirm in the dialog to start; keep the cable in and the Mac awake. The console reboots once and this can take a long while…")
             let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Installing vamanOS")
             defer { ProcessInfo.processInfo.endActivity(awake) }
