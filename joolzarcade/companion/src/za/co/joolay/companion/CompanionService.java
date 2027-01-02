@@ -36,6 +36,7 @@ public class CompanionService extends Service {
         };
         server.reloader = new Server.Reloader() {
             public String reload(File root) { return Reload.run(c, root); }
+            public String restore() { return Reload.restore(); }
         };
         server.views = new File[] { CARD, new File("/mnt/media_rw/sdcard1") };
         return server;

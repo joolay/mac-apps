@@ -42,6 +42,13 @@ public class MainActivity extends Activity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.addView(reload);
+        final Button wifi = button("Wi-Fi settings", new Runnable() {
+            public void run() { startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)); }
+        });
+        page.addView(wifi, 0);
+        if (Reload.changed(this)) page.addView(button("Restore original launcher", new Runnable() {
+            public void run() { confirmRestore(text); }
+        }));
         page.addView(text);
         setContentView(page);
         reload.setFocusableInTouchMode(true);
@@ -49,6 +56,37 @@ public class MainActivity extends Activity {
         text.postDelayed(new Runnable() {
             public void run() { text.append("\n\nWaiting for the Mac: " + (CompanionService.listening ? "yes" : "no")); }
         }, 1500);
+    }
+
+    private Button button(String title, final Runnable action) {
+        Button b = new Button(this);
+        b.setText(title);
+        b.setTextSize(22);
+        b.setOnClickListener(new android.view.View.OnClickListener() {
+            public void onClick(android.view.View v) { action.run(); }
+        });
+        return b;
+    }
+
+    private void confirmRestore(final TextView text) {
+        new AlertDialog.Builder(this)
+                .setTitle("Restore the original launcher?")
+                .setMessage("The console maker's menu is put back. This takes a few minutes; leave the console on.")
+                .setPositiveButton("Restore", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        text.setText("Restoring the original launcher...");
+                        new Thread() {
+                            public void run() {
+                                final String problem = Reload.restore();
+                                runOnUiThread(new Runnable() {
+                                    public void run() { text.setText(problem == null ? "The original launcher is back." : problem); }
+                                });
+                            }
+                        }.start();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void reload(final Button button, final TextView text) {

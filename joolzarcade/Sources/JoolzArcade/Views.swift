@@ -106,6 +106,11 @@ struct ConsoleView: View {
             Button("Remove companion from the console…", role: .destructive) { confirmRemove = true }.disabled(!model.adbReady)
             Text("It starts with the console and is all you need to manage games over Wi-Fi. Installing and removing it need the cable.")
         }
+        Section("Launcher (the console's menu)") {
+            Text("The changed launcher opens JoolzArcade from its Wi-Fi settings item, for Reload game menu. The maker's launcher stays on the console underneath.")
+            Button("Install JoolzArcade launcher… (cable)") { model.installLauncher() }.disabled(!model.adbReady)
+            Button("Restore original launcher") { model.restoreLauncher() }.disabled(!model.adbReady && model.companion == nil)
+        }
         Section("3. Reload the console") {
             Text("With the card in the console, this makes its menu read the new list, over Wi-Fi or the cable. The console's JoolzArcade app has the same button.")
             Button("Reload menu on console") { confirmReload = true }.disabled(!model.adbReady && model.companion == nil)

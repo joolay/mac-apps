@@ -30,6 +30,8 @@ struct WifiStore: Store {
 
     func reloadMenu() throws { _ = try request("RELOAD", "") }
 
+    func restoreLauncher() throws { _ = try request("RESTORE", "") }
+
     func crashReport() throws -> String { String(decoding: try request("CRASH", "").data, as: UTF8.self) }
 
     // MARK: The connection

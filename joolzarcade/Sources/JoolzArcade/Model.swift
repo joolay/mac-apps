@@ -725,6 +725,69 @@ final class Model: ObservableObject {
     }
 
     /// Clears the console menu's own data so that it imports the catalogue from the card again.
+    // MARK: The console's launcher
+
+    nonisolated static let factoryLauncher = "/system/vendor/operator/app/GameCenter_Launcher.apk"
+
+    private nonisolated static func putBackFactory(_ adb: ADB, _ serial: String) throws {
+        let reply = try adb.run(["-s", serial, "shell", "pm", "install", "-r", "-d", factoryLauncher])
+        guard reply.contains("Success") else { throw ArcadeError("The console wouldn't put the original launcher back: \(reply)") }
+    }
+
+    /// The menu's process number, if it is running and in front. A crash loop changes the number.
+    private nonisolated static func menuRunning(_ adb: ADB, _ serial: String) -> String? {
+        guard let focus = try? adb.run(["-s", serial, "shell", "dumpsys window | grep mCurrentFocus"]),
+              focus.contains(ADB.menuApp), !focus.contains("Error"),
+              let ps = try? adb.run(["-s", serial, "shell", "ps | grep \(ADB.menuApp)"]) else { return nil }
+        let words = ps.split(whereSeparator: \.isWhitespace)
+        return words.count > 1 ? String(words[1]) : nil
+    }
+
+    /// Installs a changed launcher over the maker's one and puts the maker's back if it doesn't stay up.
+    func installLauncher() {
+        guard let adb = ADB.find() else { note("Install adb first."); return }
+        let panel = NSOpenPanel()
+        panel.message = "Choose the JoolzArcade launcher (an .apk file)"
+        guard panel.runModal() == .OK, let file = panel.url, file.pathExtension.lowercased() == "apk" else { return }
+        job("Installing the launcher. This takes a few minutes; keep the cable in…") {
+            try await Self.background {
+                let serial = try adb.console()
+                guard try adb.run(["-s", serial, "shell", "pm", "path", "za.co.joolay.companion"]).contains("package:") else {
+                    throw ArcadeError("Press Install companion first. The new launcher opens it.")
+                }
+                guard try adb.run(["-s", serial, "shell", "ls", Self.factoryLauncher]).trimmingCharacters(in: .whitespacesAndNewlines) == Self.factoryLauncher else {
+                    throw ArcadeError("This console's original launcher isn't where it could be restored from, so nothing was changed.")
+                }
+                let reply = try adb.run(["-s", serial, "install", "-r", file.path])
+                guard reply.contains("Success") else { throw ArcadeError("The console didn't accept it, so nothing changed: \(reply.suffix(300))") }
+                _ = try? adb.run(["-s", serial, "shell", "am", "start", "-n", ADB.menuActivity])
+                Thread.sleep(forTimeInterval: 25)
+                let first = Self.menuRunning(adb, serial)
+                Thread.sleep(forTimeInterval: 25)
+                guard let first, Self.menuRunning(adb, serial) == first else {
+                    try Self.putBackFactory(adb, serial)
+                    throw ArcadeError("The new launcher didn't stay running, so the original was put back.")
+                }
+            }
+            self.note("The new launcher is running. On the console, Wi-Fi settings now opens JoolzArcade.")
+        }
+    }
+
+    func restoreLauncher() {
+        let seen = companion, token = pairingToken, adb = ADB.find()
+        job("Putting the original launcher back. This takes a few minutes…") {
+            try await Self.background {
+                if let adb, let serial = try? adb.console() {
+                    try Self.putBackFactory(adb, serial)
+                    _ = try? adb.run(["-s", serial, "shell", "am", "start", "-n", ADB.menuActivity])
+                } else if let c = seen {
+                    try WifiStore(host: c.host, port: c.port, token: token).restoreLauncher()
+                } else { throw ArcadeError("Connect the console by cable or Wi-Fi companion first.") }
+            }
+            self.note("The original launcher is back.")
+        }
+    }
+
     /// Over Wi-Fi through the companion when it's there, otherwise over the cable.
     func reloadMenu() {
         let seen = companion, token = pairingToken, adb = ADB.find()
