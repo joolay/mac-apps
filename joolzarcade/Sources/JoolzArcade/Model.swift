@@ -775,6 +775,21 @@ final class Model: ObservableObject {
         }
     }
 
+    func removeCompanion() {
+        guard let adb = ADB.find() else { note("Install adb first."); return }
+        job("Removing the companion from the console…") {
+            try await Self.background {
+                let serial = try adb.console()
+                let installed = try adb.run(["-s", serial, "shell", "pm", "path", "za.co.joolay.companion"])
+                guard installed.contains("package:") else { throw ArcadeError("The companion isn't installed on this console.") }
+                let reply = try adb.run(["-s", serial, "uninstall", "za.co.joolay.companion"])
+                guard reply.contains("Success") else { throw ArcadeError("The console wouldn't remove it: \(reply)") }
+            }
+            self.companion = nil
+            self.note("Companion removed from the console.")
+        }
+    }
+
     func openOverWifi() {
         guard let c = companion else { note("The console isn't announcing itself. Check it's awake and on your Wi-Fi."); return }
         let s = WifiStore(host: c.host, port: c.port, token: pairingToken)
@@ -897,7 +912,7 @@ final class Model: ObservableObject {
             if attempt < 3 { Thread.sleep(forTimeInterval: 1) }
         }
         let mine = Host.current().addresses.filter { $0.contains(".") && !$0.hasPrefix("127.") }.joined(separator: ", ")
-        throw ArcadeError("Your Mac can't reach the console at \(ip). Your Mac's address: \(mine). Check they're on the same network, Local Network is allowed for JoolzArcade, and Tailscale isn't using an exit node. The USB cable still works.")
+        throw ArcadeError("Wireless debugging is off or unreachable (it switches off when the console restarts). To manage games, use the Wi-Fi companion instead. Your Mac can't reach the console at \(ip). Your Mac's address: \(mine). Check they're on the same network, Local Network is allowed for JoolzArcade, and Tailscale isn't using an exit node. The USB cable still works.")
     }
 
     func connectWifi() {

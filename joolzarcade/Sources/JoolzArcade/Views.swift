@@ -62,6 +62,7 @@ struct ContentView: View {
 struct ConsoleView: View {
     @EnvironmentObject var model: Model
     @State private var confirmReload = false
+    @State private var confirmRemove = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -78,10 +79,6 @@ struct ConsoleView: View {
                 Text("Its card opens by itself when it's in the Mac.").foregroundStyle(.secondary)
                 if model.isAndroid {
                     Button("Card in the console (USB)") { model.connectConsole() }.disabled(!model.adbReady)
-                    HStack {
-                        TextField("Console Wi-Fi address", text: $model.wifiAddress)
-                        Button("Connect over Wi-Fi") { model.connectWifi() }.disabled(!model.adbReady)
-                    }
                 }
             }
             Section("2. Make changes") {
@@ -99,24 +96,34 @@ struct ConsoleView: View {
                 HStack {
                     Label("Console online at \(c.host)", systemImage: "circle.fill").foregroundStyle(.green)
                     Spacer()
-                    Button("Open over Wi-Fi") { model.openOverWifi() }
+                    Button("Connect over Wi-Fi") { model.openOverWifi() }
                 }
             } else {
                 Label("No console seen on your Wi-Fi", systemImage: "circle").foregroundStyle(.secondary)
             }
             Button("Install companion on the console (cable)") { model.installCompanion() }.disabled(!model.adbReady)
-            Text("It starts with the console. Reloading the console's menu still needs the cable.")
+            Button("Remove companion from the console…", role: .destructive) { confirmRemove = true }.disabled(!model.adbReady)
+            Text("It starts with the console and is all you need to manage games over Wi-Fi. Installing and removing it need the cable.")
         }
         Section("3. Reload the console") {
             Text("With the card in the console and the console connected, this makes its menu read the new list.")
             Button("Reload menu on console") { confirmReload = true }.disabled(!model.adbReady)
             if model.needsReload { Text("Your changes are on the card but the menu hasn't reloaded yet.").foregroundStyle(.orange) }
         }
+        if model.adbReady {
+            Section("Wireless debugging (only to reload the menu or take screenshots without the cable)") {
+                Button("Switch it on (cable plugged in)") { model.enableWifi() }
+                HStack {
+                    TextField("Console address", text: $model.wifiAddress)
+                    Button("Link without cable") { model.connectWifi() }
+                }
+                Text("It switches off whenever the console restarts.")
+            }
+        }
         Section("Tools") {
             if model.adbReady {
                 Button("Take a screenshot of the console") { model.screenshot() }
                 Button("Test Bluetooth") { model.testBluetooth() }
-                Button("Switch on Wi-Fi control (cable plugged in)") { model.enableWifi() }
             } else {
                 Button("Install adb (Google platform-tools)") { model.installADB() }
                 Text("Needed to talk to the console. Downloading it accepts Google's Android SDK terms.")
@@ -128,6 +135,11 @@ struct ConsoleView: View {
         Form { sections }
         .formStyle(.grouped)
         .disabled(model.busy)
+        .confirmationDialog("Remove the companion from the console?", isPresented: $confirmRemove) {
+            Button("Remove", role: .destructive) { model.removeCompanion() }
+        } message: {
+            Text("Only the JoolzArcade companion app is removed. Games and saves are not touched. Plug the console in by cable first.")
+        }
         .confirmationDialog("Reload the console's menu?", isPresented: $confirmReload) {
             Button("Reset menu and reload", role: .destructive) { model.reloadMenu() }
         } message: {
