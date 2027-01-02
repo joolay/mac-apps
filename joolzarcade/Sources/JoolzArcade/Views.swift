@@ -63,6 +63,8 @@ struct ConsoleView: View {
     @EnvironmentObject var model: Model
     @State private var confirmReload = false
     @State private var confirmRemove = false
+    @State private var confirmVamanInstall = false
+    @State private var confirmVamanRestore = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -116,6 +118,18 @@ struct ConsoleView: View {
             Button("Reload menu on console") { confirmReload = true }.disabled(!model.adbReady && model.companion == nil)
             if model.needsReload { Text("Your changes are on the card but the menu hasn't reloaded yet.").foregroundStyle(.orange) }
         }
+        Section("vamanOS (official firmware)") {
+            if model.vamanInstalled {
+                Label("vamanOS is installed on this console.", systemImage: "checkmark.circle").foregroundStyle(.green)
+                Text("EmulationStation and RetroArch replace the maker's menu. Restoring the boot area below only undoes the root/boot change; EmulationStation, RetroArch and the other files vamanOS added stay on the card.")
+                    .foregroundStyle(.secondary)
+                Button("Restore original boot (undo root)…", role: .destructive) { confirmVamanRestore = true }.disabled(!model.adbReady)
+            } else {
+                Text("The official vamanOS firmware, by Nayam Amarshe, made for this exact device: EmulationStation with game lists and artwork, RetroArch, and a few tuned settings. Only offered for a matching R36S PS202 (build PS202_00001); any other device is left untouched. It backs up the boot area first and pauses for its own typed confirmation before changing anything.")
+                    .foregroundStyle(.secondary)
+                Button("Update to vamanOS…") { confirmVamanInstall = true }.disabled(!model.adbReady)
+            }
+        }
         if model.adbReady {
             Section("Wireless debugging (only to reload the menu or take screenshots without the cable)") {
                 Button("Switch it on (cable plugged in)") { model.enableWifi() }
@@ -150,6 +164,32 @@ struct ConsoleView: View {
             Button("Reset menu and reload", role: .destructive) { model.reloadMenu() }
         } message: {
             Text("This clears the menu app's data: favourites, play history and menu settings such as language and theme are reset. Game files and saves on the card are not touched.")
+        }
+        .confirmationDialog("Install vamanOS on this console?", isPresented: $confirmVamanInstall) {
+            Button("Check and install", role: .destructive) { model.updateToVamanOS() }
+        } message: {
+            Text("Only goes ahead if this console reports the R36S PS202, build PS202_00001; any other device is left alone. vamanOS backs up the boot area, replaces the menu with EmulationStation and RetroArch, and removes the maker's launcher and a few unused system apps. ROMs, saves and save states are not touched. You'll see its own confirmation code in a moment, before anything is written.")
+        }
+        .confirmationDialog("Restore the original boot area?", isPresented: $confirmVamanRestore) {
+            Button("Restore", role: .destructive) { model.restoreVamanBoot() }
+        } message: {
+            Text("Puts back the boot image saved from this console before vamanOS, and removes root. EmulationStation, RetroArch and the other files stay on the card; put your own launcher back afterwards if you want it.")
+        }
+        .sheet(isPresented: Binding(get: { model.vamanConfirm != nil }, set: { if !$0 { model.cancelVaman() } })) {
+            if let token = model.vamanConfirm {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("vamanOS's own confirmation").font(.headline)
+                    Text("This is the code the vamanOS installer itself is asking for before it changes the console. It isn't asking anything further of you here; press Confirm to type it in, or Cancel to stop now with nothing changed.")
+                    Text(token).font(.system(.title2, design: .monospaced)).textSelection(.enabled)
+                    HStack {
+                        Spacer()
+                        Button("Cancel") { model.cancelVaman() }
+                        Button("Confirm") { model.confirmVaman() }.keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(20)
+                .frame(width: 440)
+            }
         }
     }
 }
