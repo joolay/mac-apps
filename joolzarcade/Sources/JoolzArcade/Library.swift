@@ -31,7 +31,7 @@ enum Shelves {
     /// A fixed shuffle, so rows aren't just the titles that start with digits and don't move between visits.
     private static func mix(_ g: Game) -> UInt64 { UInt64(bitPattern: Int64(g.id)) &* 0x9E3779B97F4A7C15 }
 
-    static func build(games: [Game], inLibrary: Set<String>, details: [String: Details], art: Set<Int>) -> [Shelf] {
+    static func build(games: [Game], inLibrary: Set<String>, details: [String: Details], console: String, art: Set<Int>) -> [Shelf] {
         func shelf(_ title: String, _ list: [Game]) -> Shelf {
             let mixed = list.sorted { (art.contains($0.id) ? 0 : 1, mix($0)) < (art.contains($1.id) ? 0 : 1, mix($1)) }
             return Shelf(title: title, games: list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
@@ -47,8 +47,8 @@ enum Shelves {
         for (system, list) in Dictionary(grouping: games, by: \.system).sorted(by: { $0.value.count > $1.value.count }) {
             out.append(shelf(name(system), list))
         }
-        let genres = Dictionary(grouping: games.filter { details[Vault.key(ps202, $0.path)]?.genre != nil },
-                                by: { details[Vault.key(ps202, $0.path)]!.genre! })
+        let genres = Dictionary(grouping: games.filter { details[Vault.key(console, $0.path)]?.genre != nil },
+                                by: { details[Vault.key(console, $0.path)]!.genre! })
         for (genre, list) in genres.sorted(by: { $0.value.count > $1.value.count }).prefix(8) where list.count >= 4 {
             out.append(shelf("Genre: \(genre)", list))
         }
@@ -103,6 +103,7 @@ struct Card: View {
     let game: Game
     let inLibrary: Bool
     let marked: Bool
+    var mine = false    // showing the library, not a card
     let open: () -> Void
     @State private var over = false
 
@@ -123,10 +124,15 @@ struct Card: View {
         .animation(.easeOut(duration: 0.15), value: over)
         .onHover { over = $0 }
         .contextMenu {
-            Button("Copy to library") { model.copyToLibrary([game.id]) }
-            if marked { Button("Keep") { model.removals.remove(game.id) } }
-            else { Button("Mark for removal") { model.removals.insert(game.id) } }
-            Button("Find artwork and details") { model.findDetails([game.id], writeCard: false) }
+            if mine {
+                Button("Add to \(model.console?.name ?? "device")") { model.addToConsole(game) }.disabled(!model.canAdd)
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.gamesFolder.appendingPathComponent(game.path)]) }
+            } else {
+                Button("Copy to library") { model.copyToLibrary([game.id]) }
+                if marked { Button("Keep") { model.removals.remove(game.id) } }
+                else { Button("Mark for removal") { model.removals.insert(game.id) } }
+            }
+            Button("Find artwork and details") { model.findDetails([game.id], writeCard: false, mine: mine) }
         }
     }
 
@@ -135,9 +141,31 @@ struct Card: View {
     }
 }
 
+/// The Games page: everything in the library, or what is on the open device.
+struct GamesPage: View {
+    @EnvironmentObject var model: Model
+    @State private var chosen: Bool?    // true: library. nil: the device if one is open
+
+    var body: some View {
+        let mine = !model.connected || (chosen ?? false)
+        VStack(spacing: 0) {
+            Picker("", selection: Binding(get: { mine }, set: { chosen = $0 })) {
+                Text("My library (\(model.libraryGames.count))").tag(true)
+                if model.connected { Text("On \(model.console?.name ?? "device")").tag(false) }
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 460).padding(.top, 10)
+            LibraryView(mine: mine).id(mine)
+        }
+        .background(Color(white: 0.06))
+    }
+}
+
 struct LibraryView: View {
     @EnvironmentObject var model: Model
-    @State private var list = false
+    let mine: Bool
+    private var games: [Game] { mine ? model.libraryGames : model.games }
+    private var list: Bool { !mine && model.listView }
+    private var console: String { mine ? "library" : model.consoleKey }
     @State private var search = ""
     @State private var shelves: [Shelf] = []
     @State private var art: Set<Int> = []
@@ -147,57 +175,65 @@ struct LibraryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Picker("", selection: $list) { Text("Covers").tag(false); Text("List").tag(true) }
-                    .pickerStyle(.segmented).frame(width: 150).labelsHidden()
+                if !mine {
+                    Picker("", selection: $model.listView) { Text("Covers").tag(false); Text("List").tag(true) }
+                        .pickerStyle(.segmented).frame(width: 150).labelsHidden()
+                }
                 if !list {
                     TextField("Search all games", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 280)
                     Spacer()
-                    Text("\(model.games.count) games").foregroundStyle(.secondary)
+                    Text("\(games.count) games").foregroundStyle(.secondary)
                     Menu("Library") {
-                        Button("Copy all games to library") { model.copyToLibrary(nil) }
-                        Button("Find all missing artwork and details") { model.findDetails(nil, writeCard: false) }
+                        if !mine { Button("Copy all games to library") { model.copyToLibrary(nil) } }
+                        Button("Find all missing artwork and details") { model.findDetails(nil, writeCard: false, mine: mine) }
+                        Button("Show library in Finder") { NSWorkspace.shared.open(model.library) }
                     }
                     .frame(width: 100)
-                    .disabled(model.busy || !model.connected)
+                    .disabled(model.busy)
                 } else { Spacer() }
             }
             .padding(10)
             if list { GameListView() }
-            else if model.games.isEmpty { empty }
+            else if games.isEmpty { empty }
             else { covers }
         }
         .background(Color(white: 0.06))
-        .task(id: "\(model.source) \(model.games.count) \(model.artVersion)") { await findArt(); rebuild() }
+        .task(id: "\(model.source) \(games.count) \(model.artVersion)") { await findArt(); rebuild() }
         .onChange(of: model.inLibrary) { _ in rebuild() }
-        .sheet(item: $opened) { g in GameSheet(model: model, game: g) { opened = nil } }
+        .sheet(item: $opened) { g in GameSheet(model: model, game: g, mine: mine) { opened = nil } }
     }
 
     private var empty: some View {
         VStack(spacing: 10) {
             Spacer()
             Image(systemName: "gamecontroller").font(.system(size: 48)).foregroundStyle(.secondary)
-            Text("Open your card or console on the Console page to see your games.").foregroundStyle(.secondary)
+            Text(mine ? "Your library is empty. Open a device on the Console page and copy games to it." : "No games found on this card.").foregroundStyle(.secondary)
             Spacer()
         }
         .frame(maxWidth: .infinity)
     }
 
     private func rebuild() {
-        shelves = Shelves.build(games: model.games, inLibrary: model.inLibrary, details: model.details, art: art)
+        shelves = Shelves.build(games: games, inLibrary: mine ? [] : model.inLibrary, details: model.details, console: console, art: art)
     }
 
     /// Which games have a picture on the card or in the library, so rows can lead with those.
     private func findArt() async {
-        let games = model.games, roots = [model.cardRoot, model.gamesFolder].compactMap { $0 }
+        let games = games, roots = [mine ? nil : model.cardRoot, model.gamesFolder].compactMap { $0 }
         art = await Task.detached(priority: .utility) { () -> Set<Int> in
             var have: [String: Set<String>] = [:]
-            for system in Set(games.map(\.system)) {
+            // The picture folders beside the games, each listed once.
+            let folders = Set(games.map { ($0.path as NSString).deletingLastPathComponent } + games.map { ($0.shelfPath as NSString).deletingLastPathComponent })
+            for folder in folders {
                 for root in roots {
-                    let folder = root.appendingPathComponent("roms/\(system)/images").path
-                    have[system, default: []].formUnion((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
+                    let images = root.appendingPathComponent("\(folder)/images").path
+                    have[folder, default: []].formUnion((try? FileManager.default.contentsOfDirectory(atPath: images)) ?? [])
                 }
             }
-            return Set(games.filter { have[$0.system]?.contains((Vault.artwork($0) as NSString).lastPathComponent) == true }.map(\.id))
+            return Set(games.filter { g in
+                let name = (Vault.artwork(g) as NSString).lastPathComponent
+                return [g.path, g.shelfPath].contains { have[($0 as NSString).deletingLastPathComponent]?.contains(name) == true }
+            }.map(\.id))
         }.value
     }
 
@@ -206,7 +242,7 @@ struct LibraryView: View {
         VStack(spacing: 0) {
             if search.isEmpty { chips }
             if !search.isEmpty {
-                grid(model.games.filter { $0.name.localizedCaseInsensitiveContains(search) || $0.chinese.contains(search) }, stamp: stamp)
+                grid(games.filter { $0.name.localizedCaseInsensitiveContains(search) || $0.chinese.contains(search) }, stamp: stamp)
             } else if let shelf = shelves.first(where: { $0.title == category }) {
                 grid(shelf.games, stamp: stamp)
             } else {
@@ -243,7 +279,7 @@ struct LibraryView: View {
     }
 
     private func banner(_ g: Game, stamp: String) -> some View {
-        let d = model.details[Vault.key(ps202, g.path)]
+        let d = model.details[Vault.key(console, g.path)]
         return HStack(spacing: 24) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("FEATURED").font(.caption.weight(.heavy)).foregroundStyle(.red)
@@ -252,7 +288,7 @@ struct LibraryView: View {
                 HStack {
                     Button { opened = g } label: { Label("Details", systemImage: "info.circle") }
                         .controlSize(.large).buttonStyle(.borderedProminent).tint(.red)
-                    Button("Copy to library") { model.copyToLibrary([g.id]) }.controlSize(.large).disabled(model.busy)
+                    if !mine { Button("Copy to library") { model.copyToLibrary([g.id]) }.controlSize(.large).disabled(model.busy) }
                 }
             }
             Spacer()
@@ -263,8 +299,8 @@ struct LibraryView: View {
     }
 
     private func card(_ g: Game, stamp: String) -> some View {
-        Card(model: model, refresh: stamp, game: g, inLibrary: model.inLibrary.contains(g.path),
-             marked: model.removals.contains(g.id)) { opened = g }
+        Card(model: model, refresh: stamp, game: g, inLibrary: !mine && model.inLibrary.contains(g.path),
+             marked: !mine && model.removals.contains(g.id), mine: mine) { opened = g }
     }
 
     private func row(_ shelf: Shelf, stamp: String) -> some View {
@@ -299,25 +335,30 @@ struct LibraryView: View {
 struct GameSheet: View {
     @ObservedObject var model: Model
     let game: Game
+    var mine = false
     let close: () -> Void
 
     var body: some View {
-        let d = model.details[Vault.key(ps202, game.path)]
-        let marked = model.removals.contains(game.id)
+        let d = model.details[Vault.key(mine ? "library" : model.consoleKey, game.path)]
+        let marked = !mine && model.removals.contains(game.id)
         VStack(spacing: 12) {
             Cover(model: model, refresh: model.artStamp, game: game, width: 380, height: 300, fetch: true)
             Text(game.name).font(.title2.weight(.bold)).multilineTextAlignment(.center)
             Text([Shelves.name(game.system), d?.year, d?.developer, d?.genre].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
             if !game.chinese.isEmpty && game.chinese != game.name { Text(game.chinese).foregroundStyle(.secondary) }
             Text((game.path as NSString).lastPathComponent).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            if model.inLibrary.contains(game.path) { Label("In your library", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+            if !mine && model.inLibrary.contains(game.path) { Label("In your library", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
             if marked { Text("Marked for removal. Save it on the Changes page.").foregroundStyle(.orange) }
             HStack {
-                Button("Copy to library") { model.copyToLibrary([game.id]) }.disabled(model.busy)
-                Button(marked ? "Keep" : "Mark for removal") {
-                    if marked { model.removals.remove(game.id) } else { model.removals.insert(game.id) }
+                if mine {
+                    Button("Add to \(model.console?.name ?? "device")") { model.addToConsole(game); close() }.disabled(!model.canAdd || model.busy)
+                } else {
+                    Button("Copy to library") { model.copyToLibrary([game.id]) }.disabled(model.busy)
+                    Button(marked ? "Keep" : "Mark for removal") {
+                        if marked { model.removals.remove(game.id) } else { model.removals.insert(game.id) }
+                    }
                 }
-                Button("Find artwork and details") { model.findDetails([game.id], writeCard: false) }.disabled(model.busy)
+                Button("Find artwork and details") { model.findDetails([game.id], writeCard: false, mine: mine) }.disabled(model.busy)
                 Spacer()
                 Button("Close", action: close).keyboardShortcut(.cancelAction)
             }

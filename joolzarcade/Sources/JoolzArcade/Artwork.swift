@@ -31,10 +31,10 @@ enum Artwork {
         return image
     }
 
-    static func find(_ game: Game, library: URL, store: Store?, size: Int, fetch: Bool) async -> NSImage? {
+    static func find(_ game: Game, console: String, library: URL, store: Store?, size: Int, fetch: Bool) async -> NSImage? {
         await Task.detached(priority: .utility) { () -> NSImage? in
             let rel = Vault.artwork(game)
-            let own = index(library)[Vault.key(ps202, game.path)].map { Vault.artwork(system: game.system, path: $0) }
+            let own = index(library)[Vault.key(console, game.path)].map { Vault.artwork(system: game.system, path: $0) }
             if let own, let image = load(library.appendingPathComponent(own), size: size) { return image }
             // Pictures the scraper saved for games that aren't copied into the library yet.
             if let card = store as? CardStore, let image = load(card.root.appendingPathComponent(rel), size: size) { return image }
@@ -85,7 +85,7 @@ struct PreviewPanel: View {
                 Text(game.name).font(.headline).multilineTextAlignment(.center)
                 Text(game.chinese).foregroundStyle(.secondary)
                 Text(game.system)
-                if let d = model.details[Vault.key(ps202, game.path)] {
+                if let d = model.details[Vault.key(model.consoleKey, game.path)] {
                     VStack(spacing: 2) {
                         Text([d.year, d.developer, d.genre].compactMap { $0 }.joined(separator: " · "))
                         Text("Matched as \(d.match)").font(.caption).foregroundStyle(.secondary)

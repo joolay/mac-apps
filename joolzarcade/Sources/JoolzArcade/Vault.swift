@@ -120,7 +120,11 @@ enum Vault {
         let file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         return "roms/\(system)/images/\(file).png"
     }
-    static func artwork(_ g: Game) -> String { artwork(system: g.system, path: g.path) }
+    /// Where the card keeps a game's picture: in "images" beside the game.
+    static func artwork(_ g: Game) -> String {
+        let file = ((g.path as NSString).lastPathComponent as NSString).deletingPathExtension
+        return (g.path as NSString).deletingLastPathComponent + "/images/\(file).png"
+    }
 
     // MARK: The library
     // One copy of each game's contents is kept. library.json remembers which library file belongs to each
@@ -129,6 +133,16 @@ enum Vault {
     static func index(_ folder: URL) -> [String: String] {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("library.json")) else { return [:] }
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+
+    /// The names games had on the device they came from.
+    static func titles(_ folder: URL) -> [String: String] {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("titles.json")) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+
+    static func saveTitles(_ titles: [String: String], _ folder: URL) throws {
+        try JSONEncoder().encode(titles).write(to: folder.appendingPathComponent("titles.json"), options: .atomic)
     }
 
     static func key(_ console: String, _ path: String) -> String { "\(console)/\(path)" }
@@ -163,12 +177,12 @@ enum Vault {
     /// Copies games and their artwork from the card or console into the library. The source is not changed.
     static func copyToLibrary(_ games: [Game], from store: Store, console: String, into folder: URL,
                               progress: Progress, stop: () -> Bool) throws -> CopyResult {
-        var result = CopyResult(), known = index(folder)
+        var result = CopyResult(), known = index(folder), names = titles(folder)
         // Library files by size for each system, listed once, so that looking for duplicates stays quick.
         var bySize: [String: [Int: [URL]]] = [:]
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         func save() throws { try JSONEncoder().encode(known).write(to: folder.appendingPathComponent("library.json"), options: .atomic) }
-        defer { try? save() }
+        defer { try? save(); try? saveTitles(names, folder) }
         for (i, g) in games.enumerated() {
             if stop() { break }
             defer { progress(i + 1, games.count) }
@@ -180,7 +194,7 @@ enum Vault {
                 result.already += 1
             } else {
                 guard try store.exists(g.path) else { result.missing += 1; continue }
-                var to = folder.appendingPathComponent(g.path)
+                var to = folder.appendingPathComponent(g.shelfPath)
                 let systemFolder = to.deletingLastPathComponent()
                 try fm.createDirectory(at: systemFolder, withIntermediateDirectories: true)
                 let temp = to.appendingPathExtension("part")
@@ -206,10 +220,11 @@ enum Vault {
                     result.copied += 1
                     bySize[system]?[length, default: []].append(to)
                 }
-                rel = (g.path as NSString).deletingLastPathComponent + "/" + to.lastPathComponent
+                rel = (g.shelfPath as NSString).deletingLastPathComponent + "/" + to.lastPathComponent
                 known[key(console, g.path)] = rel
                 if i % 50 == 0 { try save() }
             }
+            if names[rel!] == nil { names[rel!] = g.name }
             // Artwork follows the library file's name and is never overwritten.
             let art = artwork(g), artTo = folder.appendingPathComponent(artwork(system: g.system, path: rel!))
             if !fm.fileExists(atPath: artTo.path), try store.exists(art) {
@@ -227,13 +242,10 @@ enum Vault {
         var done = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: record))) ?? []
         var total = CopyResult()
         for backup in backups.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where !done.contains(backup.lastPathComponent) {
-            let db = backup.appendingPathComponent("gameconsole.db")
-            guard fm.fileExists(atPath: db.path) else { continue }
-            let temp = fm.temporaryDirectory.appendingPathComponent("ja-\(UUID().uuidString).db")
-            try Files.copy(db, temp)
+            guard let layout = Layout.detect(backup) else { continue }
             var store = CardStore(root: backup)
             store.clone = true
-            let r = try copyToLibrary(try Catalog.load(temp), from: store, console: console, into: folder, progress: progress, stop: stop)
+            let r = try copyToLibrary(try Cards.load(store, layout).0, from: store, console: console, into: folder, progress: progress, stop: stop)
             total.copied += r.copied; total.already += r.already; total.duplicates += r.duplicates
             total.renamed += r.renamed; total.missing += r.missing
             if stop() { break }

@@ -22,3 +22,4 @@ Next: play games on the Mac with RetroArch, then the y3506 R36S clone and the Ga
 - Companion app: signed with the public AOSP platform key so Android 4.4 lets it write to the SD card. Untested on the console until installed.
 - 0.7.1: firmware backup copies the whole memory directly (no partition list, which broke on MT6572) and avoids the tool's fast USB reads.
 - 0.7.2: delete any backup; one original is kept of each kind per device, with a button to remove extra copies and failed attempts (moved to the Trash).
+- 0.8.0: device picker with pictures and Add device; cards are recognised (Android menu, EASYROMS folders, RetroArch stick), opened automatically and remember their settings; the library shows without a device.

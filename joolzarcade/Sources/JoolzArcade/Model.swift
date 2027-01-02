@@ -28,7 +28,27 @@ final class Model: ObservableObject {
     private var lastBeacon = Date.distantPast
     @Published var companion: (host: String, port: UInt16)?
 
-    var systems: [String] { Array(Set(games.map(\.system))).sorted() }
+    @Published var consoles: [ConsoleProfile] = []
+    @Published var selected: String? { didSet { UserDefaults.standard.set(selected ?? "", forKey: "console") } }
+    @Published var libraryGames: [Game] = []
+    @Published var listView = false { didSet { saveCardSettings() } }
+    @Published var removeFiles = false { didSet { saveCardSettings() } }
+    @Published var showConsolePage = false
+    private var loadedLayout: Layout?
+    private var rescan = false
+
+    var console: ConsoleProfile? { consoles.first { $0.id == selected } }
+    var consoleKey: String { console?.id ?? "ps202" }
+    var tag: String { console?.tag ?? "PS202" }
+    var layout: Layout? { connected ? loadedLayout : console?.layout }
+    var isAndroid: Bool { console?.layout == .android }
+    /// The open card or console belongs to the Android menu kind.
+    var androidLoaded: Bool { connected && loadedLayout == .android }
+
+    var systems: [String] {
+        let folders = loadedLayout == .easyroms ? cardRoot.map { Array(Cards.systemFolders($0).keys) } ?? [] : []
+        return Array(Set(games.map(\.system) + folders)).sorted()
+    }
     var connected: Bool { store != nil }
     var isCard: Bool { store is CardStore }
     var cardRoot: URL? { (store as? CardStore)?.root }
@@ -39,6 +59,9 @@ final class Model: ObservableObject {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         library = UserDefaults.standard.string(forKey: "library").map { URL(fileURLWithPath: $0) } ?? documents.appendingPathComponent("JoolzArcade")
         wifiAddress = UserDefaults.standard.string(forKey: "wifiAddress") ?? ""
+        consoles = ConsoleProfile.load(library)
+        let last = UserDefaults.standard.string(forKey: "console") ?? "ps202"
+        selected = consoles.contains { $0.id == last } ? last : nil
     }
 
     private func note(_ text: String) {
@@ -55,6 +78,7 @@ final class Model: ObservableObject {
             do { try await work() } catch { note(error.localizedDescription) }
             busy = false; progress = nil
             if wantsImport { wantsImport = false; importBackups() }
+            if rescan { rescan = false; autoload() }
         }
     }
 
@@ -62,38 +86,121 @@ final class Model: ObservableObject {
         try await Task.detached(priority: .userInitiated) { try work() }.value
     }
 
-    nonisolated private static func hash(_ url: URL) throws -> String {
-        SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
-    }
+    nonisolated private static func hash(_ url: URL) throws -> String { try Cards.hash(url) }
 
     nonisolated private static func temp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("ja-\(UUID().uuidString).db") }
 
-    /// The console being worked on. The PS202 is the only one supported so far.
-    nonisolated static let device = "PS202"
-
     /// Whether the current device already has its original backup of this kind.
-    func has(_ kind: String) -> Bool { Vault.hasOriginal(kind, device: Self.device, in: library) }
+    func has(_ kind: String) -> Bool { Vault.hasOriginal(kind, device: tag, in: library) }
+    /// A backup may only go back onto the device it came from.
+    func fits(_ backup: URL) -> Bool { console != nil && Vault.device(of: backup) == tag }
 
     nonisolated private static func stamp() -> String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm.ss"; return f.string(from: Date())
     }
 
-    // MARK: Connecting
+    // MARK: Devices and cards
+
+    func select(_ id: String?) {
+        guard !busy, id != selected else { return }
+        close()
+        selected = id
+        autoload()
+    }
+
+    private func close() {
+        store = nil; loadedLayout = nil; source = ""; games = []; removals = []; additions = []; needsReload = false
+        Artwork.clear(); artVersion += 1
+    }
+
+    func add(name: String, preset: String, layout: Layout, card: URL?) {
+        guard !busy else { return }
+        let profile = ConsoleProfile(id: "dev" + UUID().uuidString.prefix(6).lowercased(), name: name, preset: preset, layout: layout)
+        consoles.append(profile)
+        do { try ConsoleProfile.save(consoles, library) } catch { note(error.localizedDescription) }
+        close(); selected = profile.id
+        note("\(name) added.")
+        if let card {
+            do { try CardSettings(console: profile).write(card) } catch { note("\(name) added, but its settings couldn't be written to the card: \(error.localizedDescription)") }
+            openCard(card)
+        }
+    }
+
+    func forget(_ id: String) {
+        guard !busy else { return }
+        if selected == id { select(nil) }
+        consoles.removeAll { $0.id == id }
+        do { try ConsoleProfile.save(consoles, library) } catch { note(error.localizedDescription) }
+    }
 
     func chooseCard() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false
-        panel.message = "Choose the console's SD card (the drive that holds gameconsole.db)"
+        panel.message = "Choose the device's game card"
         panel.directoryURL = URL(fileURLWithPath: "/Volumes")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        UserDefaults.standard.set(url.path, forKey: "card")
-        open(CardStore(root: url))
+        openCard(url)
     }
 
-    /// At launch: open the last card, then add any backed-up games the library doesn't have yet.
+    /// Opens a card for the device it belongs to.
+    func openCard(_ url: URL) {
+        guard !busy else { return }
+        guard let found = Layout.detect(url) else { note("I don't recognise the card at \(url.path). Use Add device to get a report of it."); return }
+        let owner = CardSettings.read(url).flatMap { s in consoles.first { $0.id == s.console.id && $0.layout == found } }
+        let same = consoles.filter { $0.layout == found }
+        guard let target = owner ?? (console?.layout == found ? console : (same.count == 1 ? same.first : nil)) else {
+            note("This is a \(found.title) card. Choose its device on the Console page first."); return
+        }
+        if target.id != selected { close(); selected = target.id }
+        UserDefaults.standard.set(url.path, forKey: "card.\(target.id)")
+        let settings = CardSettings.read(url)
+        open(CardStore(root: url), found, settings: settings)
+    }
+
+    /// Opens the selected device's card if it is in the Mac.
+    func autoload() {
+        guard let wanted = console else { return }
+        guard !busy else { rescan = true; return }
+        guard store == nil else { return }
+        let remembered = UserDefaults.standard.string(forKey: "card.\(wanted.id)") ?? (wanted.id == "ps202" ? UserDefaults.standard.string(forKey: "card") : nil)
+        let places = Volumes.mounted() + (remembered.map { [URL(fileURLWithPath: $0)] } ?? [])
+        // A card that says it is this device's wins; otherwise one of the right kind that no other device can claim.
+        let onlyOne = consoles.filter { $0.layout == wanted.layout }.count == 1
+        let match = places.first { CardSettings.read($0)?.console.id == wanted.id && Layout.detect($0) == wanted.layout }
+            ?? places.first { url in
+                guard Layout.detect(url) == wanted.layout else { return false }
+                if let other = CardSettings.read(url)?.console.id, consoles.contains(where: { $0.id == other }) { return false }
+                return onlyOne || url.path == remembered
+            }
+        if let match { openCard(match) }
+    }
+
+    /// Notices cards being put in and taken out.
+    func watchCards() {
+        let centre = NSWorkspace.shared.notificationCenter
+        centre.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.autoload() }
+        }
+        centre.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.busy, let root = self.cardRoot, !FileManager.default.fileExists(atPath: root.path) else { return }
+                self.close()
+                self.note("The card was taken out.")
+            }
+        }
+    }
+
+    private func saveCardSettings() {
+        guard let root = cardRoot, let console else { return }
+        try? CardSettings(console: console, listView: listView, removeFiles: removeFiles).write(root)
+    }
+
+    /// At launch: open the selected device's card, then add any backed-up games the library doesn't have yet.
     func startUp() {
+        watchCards()
+        refreshLibrary()
         wantsImport = true
-        reopenCard()
+        autoload()
         if !busy { wantsImport = false; importBackups() }
     }
 
@@ -101,34 +208,37 @@ final class Model: ObservableObject {
         let backups = cardBackups, folder = gamesFolder, stop = stopFlag
         let record = folder.appendingPathComponent("imported.json")
         let done = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: record))) ?? []
-        guard backups.contains(where: { !done.contains($0.lastPathComponent) }) else { return }
+        let waiting = backups.filter { !done.contains($0.lastPathComponent) }
+        guard !waiting.isEmpty else { return }
+        let keys = Dictionary(consoles.map { ($0.tag, $0.id) }, uniquingKeysWith: { a, _ in a })
         job("Adding games from your card backups to the library…") {
-            let r = try await Self.background {
-                try Vault.importBackups(backups, console: ps202, into: folder, progress: self.report, stop: { stop.stop })
+            var copied = 0, there = 0
+            for (tag, list) in Dictionary(grouping: waiting, by: Vault.device) {
+                let key = keys[tag] ?? tag.lowercased()
+                let r = try await Self.background {
+                    try Vault.importBackups(list, console: key, into: folder, progress: self.report, stop: { stop.stop })
+                }
+                copied += r.copied; there += r.already + r.duplicates
             }
             self.refreshLibrary()
-            self.note((stop.stop ? "Stopped. It carries on next time. " : "Whole card backed up. ")
-                      + "Added \(r.copied) games from your backups to the library; \(r.already + r.duplicates) were already there.")
+            self.note((stop.stop ? "Stopped. It carries on next time. " : "")
+                      + "Added \(copied) games from your backups to the library; \(there) were already there.")
         }
     }
 
-    /// Opens the card used last time, if it's still in the Mac.
-    func reopenCard() {
-        guard store == nil, !busy, let path = UserDefaults.standard.string(forKey: "card"),
-              FileManager.default.fileExists(atPath: path + "/gameconsole.db") else { return }
-        open(CardStore(root: URL(fileURLWithPath: path)))
-    }
-
-    /// Used by the build: show a made-up card on the Games screen, then quit.
+    /// Used by the build: show a made-up card on the Games screen, then the device picker, then quit.
     func openDemo() {
         guard let card = try? SelfTest.demoCard() else { exit(1) }
         library = card.appendingPathComponent("library")
-        open(CardStore(root: card))
+        consoles = ConsoleProfile.builtIn; selected = "ps202"
+        open(CardStore(root: card), .android, settings: nil)
         Task {
             try? await Task.sleep(nanoseconds: 12_000_000_000)
-            Snapshot.take()
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            Snapshot.take("ui.png")
             guard games.count == 60 else { print("error: demo card didn't load: \(message)"); exit(1) }
+            showConsolePage = true
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            Snapshot.take("ui2.png")
             print("UITEST OK"); exit(0)
         }
     }
@@ -137,32 +247,36 @@ final class Model: ObservableObject {
         guard let adb = ADB.find() else { note("Install adb first."); return }
         job("Looking for the console…") {
             let serial = try await Self.background { try adb.console() }
-            try await self.load(AdbStore(adb: adb, serial: serial))
+            try await self.load(AdbStore(adb: adb, serial: serial), .android)
         }
     }
 
-    private func open(_ s: Store) { job("Reading the catalogue…") { try await self.load(s) } }
-
-    private func load(_ s: Store) async throws {
-        let (list, digest) = try await Self.background { () -> ([Game], String) in
-            guard try s.exists("gameconsole.db") else { throw ArcadeError("There is no gameconsole.db here. Is this the console's card?") }
-            let local = Self.temp()
-            try s.get("gameconsole.db", to: local)
-            return (try Catalog.load(local), try Self.hash(local))
+    private func open(_ s: Store, _ layout: Layout, settings: CardSettings?) {
+        job("Reading the games…") {
+            try await self.load(s, layout)
+            if let settings, settings.console.id == self.selected { self.listView = settings.listView; self.removeFiles = settings.removeFiles }
+            else { self.listView = false; self.removeFiles = false }
+            self.saveCardSettings()
         }
-        store = s; source = s.title; games = list; loadedHash = digest
+    }
+
+    private func load(_ s: Store, _ layout: Layout) async throws {
+        if console?.layout != layout { selected = consoles.first { $0.layout == layout }?.id }
+        let (list, digest) = try await Self.background { try Cards.load(s, layout) }
+        store = s; loadedLayout = layout; source = s.title; games = list; loadedHash = digest
         removals = []; additions = []
         Artwork.clear()
         artVersion += 1
         // Keep the first game list seen for this device: the original to go back to.
-        let lib = library
+        let lib = library, tag = self.tag
         let saved = try await Self.background { () -> Bool in
+            guard let file = layout.listFile else { return false }
             let folder = lib.appendingPathComponent("Backups")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            if Vault.hasOriginal("Backups", device: Self.device, in: lib) { return false }
+            if Vault.hasOriginal("Backups", device: tag, in: lib) { return false }
             let local = Self.temp()
-            try s.get("gameconsole.db", to: local)
-            try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()) [\(Self.device)].db"))
+            try s.get(file, to: local)
+            try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()) [\(tag)].db"))
             return true
         }
         refreshLibrary()
@@ -171,68 +285,103 @@ final class Model: ObservableObject {
 
     // MARK: Editing
 
+    /// The folder on the card for a system.
+    private func folder(for system: String) -> String {
+        if loadedLayout == .easyroms, let root = cardRoot { return Cards.systemFolders(root)[system] ?? system }
+        return "roms/\(system)"
+    }
+
     func addFiles(system: String) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.message = "Choose game files for \(system). A .png with the same name becomes the artwork."
         guard panel.runModal() == .OK else { return }
+        queue(panel.urls.filter { $0.pathExtension.lowercased() != "png" }.map {
+            Addition(source: $0, system: system, name: $0.deletingPathExtension().lastPathComponent, folder: folder(for: system))
+        })
+    }
+
+    /// A game from the library, to be put on the open card when changes are saved.
+    func addToConsole(_ game: Game) {
+        queue([Addition(source: gamesFolder.appendingPathComponent(game.path), system: game.system, name: game.name,
+                        folder: folder(for: game.system))])
+    }
+
+    var canAdd: Bool { connected && loadedLayout != .gamestick }
+
+    private func queue(_ list: [Addition]) {
+        guard canAdd else { note("Open a card or console first. Adding isn't supported for the game stick yet."); return }
         var known = Set((games.map(\.path) + additions.map(\.path)).map { $0.lowercased() })
         var skipped = 0
-        let card = (store as? CardStore)?.root.appendingPathComponent("roms/\(system)")
-        for url in panel.urls where url.pathExtension.lowercased() != "png" {
-            let a = Addition(source: url, system: system, name: url.deletingPathExtension().lastPathComponent)
-            let sameContents = (card.map { Vault.twin(of: url, in: $0) != nil } ?? false) ||
-                additions.contains { $0.system == system && FileManager.default.contentsEqual(atPath: $0.source.path, andPath: url.path) }
+        for a in list {
+            let sameContents = (cardRoot.map { Vault.twin(of: a.source, in: $0.appendingPathComponent(a.folder)) != nil } ?? false) ||
+                additions.contains { $0.system == a.system && FileManager.default.contentsEqual(atPath: $0.source.path, andPath: a.source.path) }
             if known.contains(a.path.lowercased()) || sameContents { skipped += 1 }
             else { additions.append(a); known.insert(a.path.lowercased()) }
         }
-        note("\(additions.count) games waiting to be added." + (skipped > 0 ? " \(skipped) skipped because they are already there." : ""))
+        note("\(additions.count) games waiting to be added; save them on the Changes page." + (skipped > 0 ? " \(skipped) skipped because they are already there." : ""))
     }
 
     func apply(removeFiles: Bool) {
-        guard let s = store, pending > 0 else { return }
-        let ids = removals, new = additions, all = games, expected = loadedHash, lib = library
+        guard let s = store, let layout = loadedLayout, pending > 0 else { return }
+        let ids = removals, new = additions, all = games, expected = loadedHash, lib = library, tag = self.tag
+        let root = cardRoot
         job("Applying your changes…") {
             try await Self.background {
                 let fm = FileManager.default
                 let backups = lib.appendingPathComponent("Backups")
                 try fm.createDirectory(at: backups, withIntermediateDirectories: true)
-                let work = Self.temp()
-                try s.get("gameconsole.db", to: work)
-                guard try Self.hash(work) == expected else { throw ArcadeError("The catalogue changed since it was read. Connect again first.") }
-                if !Vault.hasOriginal("Backups", device: Self.device, in: lib) {
-                    try fm.copyItem(at: work, to: backups.appendingPathComponent("gameconsole \(Self.stamp()) [\(Self.device)].db"))
-                }
-                try Catalog.apply(to: work, removing: ids, adding: new)
-                for a in new {
-                    if try s.exists(a.path) { throw ArcadeError("\(a.file) is already on the card. Nothing in the catalogue was changed.") }
-                }
-                for a in new {
-                    try s.put(a.source, to: a.path)
-                    if let image = a.image { try s.put(image, to: "roms/\(a.system)/images/\(a.base).png") }
-                }
-                try s.put(work, to: "gameconsole.db")
-                let check = Self.temp()
-                try s.get("gameconsole.db", to: check)
-                guard try Self.hash(check) == Self.hash(work) else { throw ArcadeError("The catalogue didn't copy correctly. Restore the latest backup.") }
-                let flag = Self.temp()
-                try Data().write(to: flag)
-                try s.put(flag, to: "gameconsole.db.state")
-                guard removeFiles else { return }
                 // Copy each file to the Mac before taking it off the card.
-                let keptPaths = Set(all.filter { !ids.contains($0.id) }.map(\.path))
-                let bin = lib.appendingPathComponent("Removed/\(Self.stamp())")
-                for g in all where ids.contains(g.id) && !keptPaths.contains(g.path) {
-                    guard try s.exists(g.path) else { continue }
-                    let copy = bin.appendingPathComponent(g.path)
-                    try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try s.get(g.path, to: copy)
-                    try s.delete(g.path)
+                func takeOff() throws {
+                    let keptPaths = Set(all.filter { !ids.contains($0.id) }.map(\.path))
+                    let bin = lib.appendingPathComponent("Removed/\(Self.stamp()) [\(tag)]")
+                    for g in all where ids.contains(g.id) && !keptPaths.contains(g.path) {
+                        let parts = [g.path] + (root.map { Cards.companions(g.path, root: $0) } ?? [])
+                        for rel in parts where try s.exists(rel) {
+                            let copy = bin.appendingPathComponent(rel)
+                            try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+                            try s.get(rel, to: copy)
+                            try s.delete(rel)
+                        }
+                    }
                 }
+                func putOn() throws {
+                    for a in new {
+                        if try s.exists(a.path) { throw ArcadeError("\(a.file) is already on the card. Nothing was changed.") }
+                    }
+                    for a in new {
+                        try s.put(a.source, to: a.path)
+                        if let image = a.image { try s.put(image, to: "\((a.path as NSString).deletingLastPathComponent)/images/\(a.base).png") }
+                    }
+                }
+                guard let list = layout.listFile else {   // the folders are the list
+                    try putOn()
+                    try takeOff()
+                    return
+                }
+                let work = Self.temp()
+                try s.get(list, to: work)
+                guard try Self.hash(work) == expected else { throw ArcadeError("The game list changed since it was read. Open the card again first.") }
+                if !Vault.hasOriginal("Backups", device: tag, in: lib) {
+                    try fm.copyItem(at: work, to: backups.appendingPathComponent("gameconsole \(Self.stamp()) [\(tag)].db"))
+                }
+                if layout == .android { try Catalog.apply(to: work, removing: ids, adding: new) }
+                else { try Cards.removeFromStick(work, ids: ids) }
+                try putOn()
+                try s.put(work, to: list)
+                let check = Self.temp()
+                try s.get(list, to: check)
+                guard try Self.hash(check) == Self.hash(work) else { throw ArcadeError("The game list didn't copy correctly. Restore the backup.") }
+                if layout == .android {
+                    let flag = Self.temp()
+                    try Data().write(to: flag)
+                    try s.put(flag, to: "gameconsole.db.state")
+                }
+                if removeFiles { try takeOff() }
             }
-            try await self.load(s)
-            self.needsReload = true
-            self.note("Saved: \(ids.count) removed, \(new.count) added. Now reload the menu on the console.")
+            try await self.load(s, layout)
+            self.needsReload = layout == .android
+            self.note("Saved: \(ids.count) removed, \(new.count) added." + (layout == .android ? " Now reload the menu on the console." : ""))
         }
     }
 
@@ -240,7 +389,7 @@ final class Model: ObservableObject {
 
     func artwork(_ game: Game, size: Int, fetch: Bool) async -> NSImage? {
         // Don't talk to the console while a copy or save is running.
-        await Artwork.find(game, library: gamesFolder, store: store, size: size, fetch: fetch && !busy)
+        await Artwork.find(game, console: consoleKey, library: gamesFolder, store: store, size: size, fetch: fetch && !busy)
     }
 
     func stopJob() { stopFlag.stop = true }
@@ -251,11 +400,12 @@ final class Model: ObservableObject {
     }
 
     /// Looks up missing artwork and details for the given games.
-    func findDetails(_ ids: Set<Int>?, writeCard: Bool) {
-        let chosen = ids.map { set in games.filter { set.contains($0.id) } } ?? games
-        let lib = library, card = (store as? CardStore)?.root, stop = stopFlag
+    func findDetails(_ ids: Set<Int>?, writeCard: Bool, mine: Bool = false) {
+        let all = mine ? libraryGames : games
+        let chosen = ids.map { set in all.filter { set.contains($0.id) } } ?? all
+        let lib = library, card = mine ? nil : cardRoot, stop = stopFlag, key = mine ? "library" : consoleKey
         job("Looking up \(chosen.count) games…") {
-            let r = try await Scraper.run(chosen, console: ps202, library: lib, card: card, writeCard: writeCard,
+            let r = try await Scraper.run(chosen, console: key, library: lib, card: card, writeCard: writeCard,
                                           progress: self.report, stop: { stop.stop })
             Artwork.clear()
             self.artVersion += 1
@@ -267,22 +417,31 @@ final class Model: ObservableObject {
 
     func refreshLibrary() {
         details = Scraper.loadDetails(library)
-        let folder = gamesFolder, list = games
+        let folder = gamesFolder, list = games, key = consoleKey
         Task {
-            inLibrary = (try? await Self.background {
+            let found = try? await Self.background { () -> (Set<String>, [Game]) in
                 let known = Vault.index(folder)
-                return Set(list.filter { Vault.libraryPath($0, console: ps202, in: folder, index: known) != nil }.map(\.path))
-            }) ?? []
+                var titles = Vault.titles(folder), mine: Set<String> = [], learnt = false
+                for g in list {
+                    guard let rel = Vault.libraryPath(g, console: key, in: folder, index: known) else { continue }
+                    mine.insert(g.path)
+                    if titles[rel] == nil { titles[rel] = g.name; learnt = true }
+                }
+                if learnt { try? Vault.saveTitles(titles, folder) }
+                return (mine, Cards.library(folder, titles: titles))
+            }
+            inLibrary = found?.0 ?? []
+            libraryGames = found?.1 ?? []
         }
     }
 
     func copyToLibrary(_ ids: Set<Int>?) {
         guard let s = store else { return }
         let chosen = ids.map { set in games.filter { set.contains($0.id) } } ?? games
-        let folder = gamesFolder, stop = stopFlag
+        let folder = gamesFolder, stop = stopFlag, key = consoleKey
         job("Copying \(chosen.count) games to your library…") {
             let result = try await Self.background {
-                try Vault.copyToLibrary(chosen, from: s, console: ps202, into: folder, progress: self.report, stop: { stop.stop })
+                try Vault.copyToLibrary(chosen, from: s, console: key, into: folder, progress: self.report, stop: { stop.stop })
             }
             self.refreshLibrary()
             var text = (stop.stop ? "Stopped. " : "") + "\(result.copied) games copied to your library."
@@ -295,14 +454,14 @@ final class Model: ObservableObject {
     }
 
     func backUpCatalogue() {
-        guard let s = store, !alreadyHave("Backups") else { return }
-        let folder = library.appendingPathComponent("Backups")
+        guard let s = store, let file = loadedLayout?.listFile, !alreadyHave("Backups") else { return }
+        let folder = library.appendingPathComponent("Backups"), tag = self.tag
         job("Backing up the game list…") {
             try await Self.background {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let local = Self.temp()
-                try s.get("gameconsole.db", to: local)
-                try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()) [\(Self.device)].db"))
+                try s.get(file, to: local)
+                try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()) [\(tag)].db"))
             }
             self.note("Game list backed up.")
         }
@@ -311,7 +470,7 @@ final class Model: ObservableObject {
     func backUpCard() {
         guard let card = (store as? CardStore)?.root else { note("Put the card in your Mac and open it first."); return }
         if alreadyHave("Card backups") { return }
-        let folder = library.appendingPathComponent("Card backups/\(Self.stamp()) [\(Self.device)]"), stop = stopFlag
+        let folder = library.appendingPathComponent("Card backups/\(Self.stamp()) [\(tag)]"), stop = stopFlag
         job("Backing up the whole card. This takes a while…") {
             try await Self.background {
                 try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -336,17 +495,20 @@ final class Model: ObservableObject {
     }
 
     func putBack(_ backup: URL) {
-        guard let s = store, let card = (store as? CardStore)?.root else { note("Put the card in your Mac and open it first."); return }
+        guard let s = store, let layout = loadedLayout, let card = cardRoot else { note("Put the card in your Mac and open it first."); return }
+        guard fits(backup) else { note("That backup is from another device, so it wasn't put on this card."); return }
         job("Putting the card back as it was…") {
             let count = try await Self.background {
                 let n = try Vault.putBack(backup, to: card, progress: self.report)
-                let flag = Self.temp()
-                try Data().write(to: flag)
-                try s.put(flag, to: "gameconsole.db.state")
+                if layout == .android {
+                    let flag = Self.temp()
+                    try Data().write(to: flag)
+                    try s.put(flag, to: "gameconsole.db.state")
+                }
                 return n
             }
-            try await self.load(s)
-            self.needsReload = true
+            try await self.load(s, layout)
+            self.needsReload = layout == .android
             self.note("\(count) files put back from \(backup.lastPathComponent).")
         }
     }
@@ -358,7 +520,7 @@ final class Model: ObservableObject {
 
     /// One original is kept of each kind for each device. It has to be deleted before a new one is made.
     private func alreadyHave(_ kind: String) -> Bool {
-        guard Vault.hasOriginal(kind, device: Self.device, in: library) else { return false }
+        guard Vault.hasOriginal(kind, device: tag, in: library) else { return false }
         note("You already have this device's original backup. Delete it on the Backups page if you want a new one.")
         return true
     }
@@ -381,30 +543,34 @@ final class Model: ObservableObject {
     }
 
     func restore(_ backup: URL) {
-        guard let s = store else { note("Connect to the card or console first."); return }
-        let lib = library
+        guard let s = store, let layout = loadedLayout, let file = layout.listFile else { note("Open the card or console first."); return }
+        guard fits(backup) else { note("That game list is from another device, so it wasn't restored."); return }
+        let lib = library, tag = self.tag, key = consoleKey
         job("Restoring \(backup.lastPathComponent)…") {
             try await Self.background {
                 let current = Self.temp()
-                try s.get("gameconsole.db", to: current)
-                if !Vault.hasOriginal("Backups", device: Self.device, in: lib) {
-                    try FileManager.default.copyItem(at: current, to: lib.appendingPathComponent("Backups/gameconsole \(Self.stamp()) original [\(Self.device)].db"))
+                try s.get(file, to: current)
+                if !Vault.hasOriginal("Backups", device: tag, in: lib) {
+                    try FileManager.default.copyItem(at: current, to: lib.appendingPathComponent("Backups/gameconsole \(Self.stamp()) original [\(tag)].db"))
                 }
-                try s.put(backup, to: "gameconsole.db")
-                let flag = Self.temp()
-                try Data().write(to: flag)
-                try s.put(flag, to: "gameconsole.db.state")
+                try s.put(backup, to: file)
+                if layout == .android {
+                    let flag = Self.temp()
+                    try Data().write(to: flag)
+                    try s.put(flag, to: "gameconsole.db.state")
+                }
                 let removed = lib.appendingPathComponent("Removed")
                 let bins = ((try? FileManager.default.contentsOfDirectory(at: removed, includingPropertiesForKeys: nil)) ?? [])
                     .sorted { $0.lastPathComponent > $1.lastPathComponent }
                 var folders = bins
                 folders += (try? FileManager.default.contentsOfDirectory(at: lib.appendingPathComponent("Card backups"), includingPropertiesForKeys: nil, options: .skipsHiddenFiles))?
                     .filter { $0.pathExtension != "unfinished" } ?? []
-                _ = try Vault.replaceMissing(try Catalog.load(backup), on: s, console: ps202,
-                                             library: lib.appendingPathComponent("Games"), folders: folders)
+                folders = folders.filter { Vault.device(of: $0) == tag }
+                let listed = try Cards.list(backup, layout)
+                _ = try Vault.replaceMissing(listed, on: s, console: key, library: lib.appendingPathComponent("Games"), folders: folders)
             }
-            try await self.load(s)
-            self.needsReload = true
+            try await self.load(s, layout)
+            self.needsReload = layout == .android
             self.note("Game list restored, and any missing game files were put back from your library.")
         }
     }
@@ -444,7 +610,7 @@ final class Model: ObservableObject {
 
     func backUpFirmware() {
         if alreadyHave("Firmware backups") { return }
-        let folder = library.appendingPathComponent("Firmware backups/\(Self.stamp()) [\(Self.device)]"), stop = stopFlag
+        let folder = library.appendingPathComponent("Firmware backups/\(Self.stamp()) [\(tag)]"), stop = stopFlag
         job("Preparing the firmware backup…") {
             try await Firmware.setUp(say: self.say)
             let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Reading the console's memory")
@@ -615,7 +781,7 @@ final class Model: ObservableObject {
         job("Connecting to the console over Wi-Fi…") {
             let (info, crash) = try await Self.background { (try s.info(), try s.crashReport()) }
             if !crash.isEmpty { self.log.append("Companion crash report:\n" + crash) }
-            try await self.load(s)
+            try await self.load(s, .android)
             var text = "\(self.games.count) games loaded over Wi-Fi."
             if !info.writable { text += " The console doesn't allow the companion to write to its card, so save changes with the card or cable." }
             if info.version != (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") { text += " The companion is version \(info.version): install it again by cable to update it." }
@@ -629,7 +795,8 @@ final class Model: ObservableObject {
     func supportItems(_ folder: String) -> [Support.Item] {
         _ = artVersion   // refreshes the list after a change
         guard let card = (store as? CardStore)?.root else { return [] }
-        return Support.list(card, folder)
+        let games: Set<String> = loadedLayout == .easyroms ? Set(Cards.systemFolders(card).values) : loadedLayout == .gamestick ? ["game"] : ["roms"]
+        return Support.list(card, folder, games: games)
     }
 
     private func supportJob(_ title: String, _ done: String, _ work: @escaping (URL, URL) throws -> Void) {
@@ -675,7 +842,7 @@ final class Model: ObservableObject {
     func backUpConsole() {
         guard let adb = ADB.find() else { note("Install adb first."); return }
         if alreadyHave("Console backups") { return }
-        let folder = library.appendingPathComponent("Console backups/\(Self.stamp()) [\(Self.device)]")
+        let folder = library.appendingPathComponent("Console backups/\(Self.stamp()) [\(tag)]")
         job("Backing up the console's storage and apps…") {
             try await Self.background {
                 try Support.backUpConsole(AdbStore(adb: adb, serial: try adb.console()), to: folder)
@@ -743,7 +910,7 @@ final class Model: ObservableObject {
                 return try adb.run(["connect", address])
             }
             guard reply.contains("connected") else { throw ArcadeError("\(reply). If the console restarted, plug it in once and switch Wi-Fi control on again.") }
-            try await self.load(AdbStore(adb: adb, serial: address))
+            try await self.load(AdbStore(adb: adb, serial: address), .android)
         }
     }
 }
@@ -753,12 +920,12 @@ final class StopFlag: @unchecked Sendable { var stop = false }
 
 /// Used by the build: saves a picture of the window, so the look can be checked.
 enum Snapshot {
-    @MainActor static func take() {
+    @MainActor static func take(_ file: String) {
         guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.isVisible }), let view = window.contentView else { return }
         window.setContentSize(NSSize(width: 1280, height: 860))
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "ui.png"))
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
     }
 }

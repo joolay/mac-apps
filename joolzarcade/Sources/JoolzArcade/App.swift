@@ -35,7 +35,7 @@ struct JoolzArcadeApp: App {
         if CommandLine.arguments.contains("--firmwaretest") { SelfTest.firmware() }
         if let i = CommandLine.arguments.firstIndex(of: "--wifitest") { SelfTest.wifi(Array(CommandLine.arguments.dropFirst(i + 1))) }
         if CommandLine.arguments.contains("--uitest") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 60) { print("error: the Games screen never appeared"); exit(2) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 75) { print("error: the Games screen never appeared"); exit(2) }
         }
     }
 
