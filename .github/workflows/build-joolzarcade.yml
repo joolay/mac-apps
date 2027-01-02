@@ -60,7 +60,7 @@ jobs:
         if: always()
         with:
           name: screens
-          path: joolzarcade/ui.png
+          path: joolzarcade/ui*.png
           if-no-files-found: ignore
       - name: Talk to the companion's server
         run: |

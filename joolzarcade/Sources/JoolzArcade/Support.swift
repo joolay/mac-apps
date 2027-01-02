@@ -14,7 +14,7 @@ enum Support {
     static func join(_ folder: String, _ name: String) -> String { folder.isEmpty ? name : folder + "/" + name }
 
     /// What's in a folder of the card. At the top only folders are shown, and games are left to the Games page.
-    static func list(_ card: URL, _ folder: String) -> [Item] {
+    static func list(_ card: URL, _ folder: String, games: Set<String> = ["roms"]) -> [Item] {
         let dir = folder.isEmpty ? card : card.appendingPathComponent(folder)
         let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
         return names.compactMap { name -> Item? in
@@ -22,7 +22,7 @@ enum Support {
             var isDir: ObjCBool = false
             let path = dir.appendingPathComponent(name).path
             guard fm.fileExists(atPath: path, isDirectory: &isDir) else { return nil }
-            if folder.isEmpty && (!isDir.boolValue || name == "roms") { return nil }
+            if folder.isEmpty && (!isDir.boolValue || games.contains(name)) { return nil }
             return Item(name: name, isFolder: isDir.boolValue, size: isDir.boolValue ? 0 : Vault.size(URL(fileURLWithPath: path)) ?? 0)
         }.sorted { ($0.isFolder ? 0 : 1, $0.name.lowercased()) < ($1.isFolder ? 0 : 1, $1.name.lowercased()) }
     }

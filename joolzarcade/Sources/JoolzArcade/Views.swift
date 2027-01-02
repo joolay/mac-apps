@@ -31,7 +31,7 @@ struct ContentView: View {
                 Group {
                     switch page {
                     case .console: ConsoleView()
-                    case .games: LibraryView()
+                    case .games: GamesPage()
                     case .changes: ChangesView()
                     case .support: SupportView()
                     case .backups: BackupsView()
@@ -53,6 +53,7 @@ struct ContentView: View {
                 .padding(10)
             }
         }
+        .onChange(of: model.showConsolePage) { show in if show { page = .console } }
         .frame(minWidth: 900, minHeight: 560)
         .preferredColorScheme(.dark)
     }
@@ -63,47 +64,68 @@ struct ConsoleView: View {
     @State private var confirmReload = false
 
     var body: some View {
-        Form {
-            Section("1. Open the catalogue") {
+        VStack(spacing: 0) {
+            DeviceStrip()
+            Divider()
+            form
+        }
+    }
+
+    @ViewBuilder private var sections: some View {
+        if let device = model.console {
+            Section("1. Open \(device.name)") {
                 Button("Card in my Mac…") { model.chooseCard() }
-                Button("Card in the console (USB)") { model.connectConsole() }.disabled(!model.adbReady)
-                HStack {
-                    TextField("Console Wi-Fi address", text: $model.wifiAddress)
-                    Button("Connect over Wi-Fi") { model.connectWifi() }.disabled(!model.adbReady)
-                }
-            }
-            Section("Wi-Fi companion") {
-                if let c = model.companion {
+                Text("Its card opens by itself when it's in the Mac.").foregroundStyle(.secondary)
+                if model.isAndroid {
+                    Button("Card in the console (USB)") { model.connectConsole() }.disabled(!model.adbReady)
                     HStack {
-                        Label("Console online at \(c.host)", systemImage: "circle.fill").foregroundStyle(.green)
-                        Spacer()
-                        Button("Open over Wi-Fi") { model.openOverWifi() }
+                        TextField("Console Wi-Fi address", text: $model.wifiAddress)
+                        Button("Connect over Wi-Fi") { model.connectWifi() }.disabled(!model.adbReady)
                     }
-                } else {
-                    Label("No console seen on your Wi-Fi", systemImage: "circle").foregroundStyle(.secondary)
                 }
-                Button("Install companion on the console (cable)") { model.installCompanion() }.disabled(!model.adbReady)
-                Text("It starts with the console. Reloading the console's menu still needs the cable.")
             }
             Section("2. Make changes") {
-                Text("Mark games in Games, then save them in Changes. Your original game list stays backed up.")
+                ForEach(device.layout.features, id: \.self) { Text($0) }
             }
-            Section("3. Reload the console") {
-                Text("With the card in the console and the console connected, this makes its menu read the new list.")
-                Button("Reload menu on console") { confirmReload = true }.disabled(!model.adbReady)
-                if model.needsReload { Text("Your changes are on the card but the menu hasn't reloaded yet.").foregroundStyle(.orange) }
-            }
-            Section("Tools") {
-                if model.adbReady {
-                    Button("Take a screenshot of the console") { model.screenshot() }
-                    Button("Test Bluetooth") { model.testBluetooth() }
-                    Button("Switch on Wi-Fi control (cable plugged in)") { model.enableWifi() }
-                } else {
-                    Button("Install adb (Google platform-tools)") { model.installADB() }
-                    Text("Needed to talk to the console. Downloading it accepts Google's Android SDK terms.")
+            if model.isAndroid { android }
+        } else {
+            Section { Text("Pick a device above. Your game library is on the Games page at any time.") }
+        }
+    }
+
+    @ViewBuilder private var android: some View {
+        Section("Wi-Fi companion") {
+            if let c = model.companion {
+                HStack {
+                    Label("Console online at \(c.host)", systemImage: "circle.fill").foregroundStyle(.green)
+                    Spacer()
+                    Button("Open over Wi-Fi") { model.openOverWifi() }
                 }
+            } else {
+                Label("No console seen on your Wi-Fi", systemImage: "circle").foregroundStyle(.secondary)
+            }
+            Button("Install companion on the console (cable)") { model.installCompanion() }.disabled(!model.adbReady)
+            Text("It starts with the console. Reloading the console's menu still needs the cable.")
+        }
+        Section("3. Reload the console") {
+            Text("With the card in the console and the console connected, this makes its menu read the new list.")
+            Button("Reload menu on console") { confirmReload = true }.disabled(!model.adbReady)
+            if model.needsReload { Text("Your changes are on the card but the menu hasn't reloaded yet.").foregroundStyle(.orange) }
+        }
+        Section("Tools") {
+            if model.adbReady {
+                Button("Take a screenshot of the console") { model.screenshot() }
+                Button("Test Bluetooth") { model.testBluetooth() }
+                Button("Switch on Wi-Fi control (cable plugged in)") { model.enableWifi() }
+            } else {
+                Button("Install adb (Google platform-tools)") { model.installADB() }
+                Text("Needed to talk to the console. Downloading it accepts Google's Android SDK terms.")
             }
         }
+    }
+
+    private var form: some View {
+        Form { sections }
         .formStyle(.grouped)
         .disabled(model.busy)
         .confirmationDialog("Reload the console's menu?", isPresented: $confirmReload) {
@@ -170,7 +192,7 @@ struct GameListView: View {
                 Spacer()
                 Button("Copy selected to library") { model.copyToLibrary(selection) }.disabled(selection.isEmpty)
                 Button("Copy all to library") { model.copyToLibrary(nil) }
-                Button("Add games to \(system == "All" ? "…" : system)") { model.addFiles(system: system) }.disabled(system == "All")
+                Button("Add games to \(system == "All" ? "…" : system)") { model.addFiles(system: system) }.disabled(system == "All" || !model.canAdd)
             }
         }
         .padding()
@@ -180,8 +202,7 @@ struct GameListView: View {
 
 struct ChangesView: View {
     @EnvironmentObject var model: Model
-    @State private var removeFiles = false
-    @State private var confirm = false
+        @State private var confirm = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -197,12 +218,16 @@ struct ChangesView: View {
                     }
                 }
             }
-            Toggle("Also take the removed games' files off the card (a copy is kept in your library)", isOn: $removeFiles)
+            if model.layout == .easyroms {
+                Text("On this device removing a game takes its file off the card. A copy is kept in your library.")
+            } else {
+                Toggle("Also take the removed games' files off the card (a copy is kept in your library)", isOn: $model.removeFiles)
+            }
             Button("Save changes…") { confirm = true }.disabled(model.pending == 0 || model.busy)
         }
         .padding()
         .confirmationDialog("Save \(model.removals.count) removals and \(model.additions.count) additions?", isPresented: $confirm) {
-            Button("Back up and save") { model.apply(removeFiles: removeFiles) }
+            Button("Back up and save") { model.apply(removeFiles: model.removeFiles) }
         }
     }
 }
@@ -224,11 +249,11 @@ struct BackupsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected || model.has("Backups"))
+                Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected || model.layout?.listFile == nil || model.has("Backups"))
                 Button("Back up whole card") { model.backUpCard() }.disabled(!model.isCard || model.has("Card backups"))
-                Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady || model.has("Console backups"))
+                Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady || !model.isAndroid || model.has("Console backups"))
                 Button("Back up firmware…") { confirmFirmware = true }
-                    .disabled(model.has("Firmware backups"))
+                    .disabled(!model.isAndroid || model.has("Firmware backups"))
                 Button("Show in Finder") { NSWorkspace.shared.open(model.library) }
                 Button("Keep only originals (\(model.unneededBackups.count))") { doomed = model.unneededBackups }
                     .help("Remove failed attempts and extra copies").disabled(model.unneededBackups.isEmpty)
@@ -243,7 +268,7 @@ struct BackupsView: View {
                             Text(url.lastPathComponent)
                             if !Firmware.complete(url) { Text("not finished").foregroundStyle(.orange) }
                             Spacer()
-                            Button("Restore firmware…") { chosenFirmware = url }.disabled(!Firmware.complete(url) || model.busy)
+                            Button("Restore firmware…") { chosenFirmware = url }.disabled(!Firmware.complete(url) || !model.fits(url) || model.busy)
                             delete(url)
                         }
                     }
@@ -255,7 +280,7 @@ struct BackupsView: View {
                         HStack {
                             Text(url.deletingPathExtension().lastPathComponent)
                             Spacer()
-                            Button("Restore…") { chosen = url }.disabled(!model.connected || model.busy)
+                            Button("Restore…") { chosen = url }.disabled(!model.connected || !model.fits(url) || model.busy)
                             delete(url)
                         }
                     }
@@ -266,7 +291,7 @@ struct BackupsView: View {
                         HStack {
                             Text(url.lastPathComponent)
                             Spacer()
-                            Button("Copy back…") { chosenConsole = url }.disabled(!model.adbReady || model.busy)
+                            Button("Copy back…") { chosenConsole = url }.disabled(!model.adbReady || !model.fits(url) || model.busy)
                             delete(url)
                         }
                     }
@@ -284,7 +309,7 @@ struct BackupsView: View {
                         HStack {
                             Text(url.lastPathComponent)
                             Spacer()
-                            Button("Put back…") { chosenCard = url }.disabled(!model.isCard || model.busy)
+                            Button("Put back…") { chosenCard = url }.disabled(!model.isCard || !model.fits(url) || model.busy)
                             delete(url)
                         }
                     }

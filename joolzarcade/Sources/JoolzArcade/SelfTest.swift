@@ -233,6 +233,48 @@ enum SelfTest {
             precondition(first.copied == 1 && first.duplicates == 1, "backup import wrong")
             let repeated = try Vault.importBackups([old], console: "c", into: imported, progress: { _, _ in }, stop: { false })
             precondition(repeated.copied == 0 && repeated.already == 0, "backup imported twice")
+            // Other layouts: folder-per-system cards and the game stick's list.
+            let er = dir.appendingPathComponent("EASYROMS test")
+            for f in ["nes", "psx", "genesis", "bios"] { try fm.createDirectory(at: er.appendingPathComponent(f), withIntermediateDirectories: true) }
+            for f in ["nes/a.zip", "psx/Disc.cue", "psx/Disc (Track 1).bin", "genesis/b.md", "genesis/notes.txt"] {
+                try Data(f.utf8).write(to: er.appendingPathComponent(f))
+            }
+            try Data("<gameList><game><path>./a.zip</path><name>Nice Name</name></game></gameList>".utf8).write(to: er.appendingPathComponent("nes/gamelist.xml"))
+            precondition(Layout.detect(er) == .easyroms, "folders card not recognised")
+            let found = try Cards.load(CardStore(root: er), .easyroms).0
+            precondition(found.map(\.path).sorted() == ["genesis/b.md", "nes/a.zip", "psx/Disc.cue"], "folder games: \(found.map(\.path))")
+            precondition(found.first { $0.system == "nes" }?.name == "Nice Name", "gamelist name not used")
+            precondition(found.first { $0.system == "megadrive" }?.shelfPath == "roms/megadrive/b.md", "library folder wrong")
+            precondition(Cards.companions("psx/Disc.cue", root: er) == ["psx/Disc (Track 1).bin"], "disc track missed")
+            let shelf = dir.appendingPathComponent("shelf")
+            _ = try Vault.copyToLibrary(found, from: CardStore(root: er), console: "y3506", into: shelf, progress: { _, _ in }, stop: { false })
+            let mine = Cards.library(shelf, titles: Vault.titles(shelf))
+            precondition(mine.count == 3 && mine.contains { $0.name == "Nice Name" }, "library list: \(mine.map(\.path))")
+
+            let gs = dir.appendingPathComponent("stick card")
+            try fm.createDirectory(at: gs.appendingPathComponent("game/fc"), withIntermediateDirectories: true)
+            do {
+                let d = try Database(gs.appendingPathComponent("game/games.db"), create: true)
+                try d.run("CREATE TABLE tbl_game (gameid INTEGER, game CHAR, suffix CHAR, zh_id INTEGER, en_id INTEGER, timer CHAR)")
+                try d.run("CREATE TABLE tbl_en (en_id INTEGER, en_title CHAR)")
+                try d.run("CREATE TABLE tbl_zh (zh_id INTEGER, zh_title CHAR)")
+                for i in 1...2 {
+                    try d.run("INSERT INTO tbl_game VALUES (?,?,'.zip',?,?,'/sdcard/game/fc')", [i, "g\(i)", i, i])
+                    try d.run("INSERT INTO tbl_en VALUES (?,?)", [i, "Game \(i)"])
+                }
+            }
+            precondition(Layout.detect(gs) == .gamestick, "stick card not recognised")
+            let sticks = try Cards.load(CardStore(root: gs), .gamestick).0
+            precondition(sticks.map(\.path) == ["game/fc/g1.zip", "game/fc/g2.zip"] && sticks[0].system == "nes" && sticks[0].name == "Game 1", "stick list: \(sticks)")
+            let edited = dir.appendingPathComponent("edited.db")
+            try fm.copyItem(at: gs.appendingPathComponent("game/games.db"), to: edited)
+            try Cards.removeFromStick(edited, ids: [1])
+            let kept = try Cards.list(edited, .gamestick).map(\.name)
+            precondition(kept == ["Game 2"], "stick removal")
+
+            let settings = CardSettings(console: ConsoleProfile.builtIn[1], listView: true, removeFiles: true)
+            try settings.write(er)
+            precondition(CardSettings.read(er)?.console.id == "y3506" && CardSettings.read(er)?.listView == true, "card settings lost")
             print("SELFTEST OK")
             exit(0)
         } catch {

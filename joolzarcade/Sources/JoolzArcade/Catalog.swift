@@ -13,6 +13,9 @@ struct Game: Identifiable, Hashable {
     let path: String     // relative to the card, e.g. roms/nes/x.zip
     let typeID: Int
     let runner: String   // "timer" column: which emulator the menu starts
+
+    /// Where the library keeps it: one folder per system, whatever the console calls its own.
+    var shelfPath: String { path.hasPrefix("roms/") ? path : "roms/\(system)/\((path as NSString).lastPathComponent)" }
 }
 
 struct Addition: Identifiable, Hashable {
@@ -22,10 +25,13 @@ struct Addition: Identifiable, Hashable {
     var name: String
     var file: String { source.lastPathComponent }
     var base: String { (file as NSString).deletingPathExtension }
-    var path: String { "roms/\(system)/\(file)" }
+    /// The folder on the card it goes into.
+    var folder = ""
+    var path: String { (folder.isEmpty ? "roms/\(system)" : folder) + "/" + file }
     var image: URL? {
-        let u = source.deletingPathExtension().appendingPathExtension("png")
-        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+        let beside = source.deletingPathExtension().appendingPathExtension("png")
+        let filed = source.deletingLastPathComponent().appendingPathComponent("images/\(base).png")
+        return [beside, filed].first { FileManager.default.fileExists(atPath: $0.path) }
     }
 }
 
