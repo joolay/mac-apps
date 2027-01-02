@@ -28,6 +28,8 @@ struct WifiStore: Store {
         return (fields["version"] ?? "?", fields["writable"] == "yes")
     }
 
+    func reloadMenu() throws { _ = try request("RELOAD", "") }
+
     func crashReport() throws -> String { String(decoding: try request("CRASH", "").data, as: UTF8.self) }
 
     // MARK: The connection

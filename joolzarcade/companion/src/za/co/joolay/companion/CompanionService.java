@@ -34,6 +34,9 @@ public class CompanionService extends Service {
         server.peer = new Server.Peer() {
             public void seen(String address) { c.getSharedPreferences("pairing", MODE_PRIVATE).edit().putString("mac", address).commit(); }
         };
+        server.reloader = new Server.Reloader() {
+            public String reload(File root) { return Reload.run(c, root); }
+        };
         server.views = new File[] { CARD, new File("/mnt/media_rw/sdcard1") };
         return server;
     }

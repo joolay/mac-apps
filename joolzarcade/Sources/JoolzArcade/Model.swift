@@ -725,20 +725,39 @@ final class Model: ObservableObject {
     }
 
     /// Clears the console menu's own data so that it imports the catalogue from the card again.
+    /// Over Wi-Fi through the companion when it's there, otherwise over the cable.
     func reloadMenu() {
-        guard let adb = ADB.find() else { note("Install adb first."); return }
+        let seen = companion, token = pairingToken, adb = ADB.find()
+        guard seen != nil || adb != nil else { note("Connect the console by Wi-Fi companion or cable first."); return }
         job("Asking the console to re-read its card…") {
             let imported = try await Self.background { () -> Bool in
-                let s = AdbStore(adb: adb, serial: try adb.console())
+                let s: Store, restart: () throws -> Void
+                if let c = seen, (try? WifiStore(host: c.host, port: c.port, token: token).info()) != nil {
+                    let wifi = WifiStore(host: c.host, port: c.port, token: token)
+                    s = wifi
+                    restart = {
+                        do { try wifi.reloadMenu() }
+                        catch where error.localizedDescription.contains("unknown request") {
+                            throw ArcadeError("The companion on the console is an older one. Press Install companion with the cable in.")
+                        }
+                    }
+                } else {
+                    guard let adb else { throw ArcadeError("The console didn't answer over Wi-Fi, and adb isn't installed for the cable.") }
+                    let cable = AdbStore(adb: adb, serial: try adb.console())
+                    s = cable
+                    restart = {
+                        let cleared = try cable.sh("pm clear \(ADB.menuApp)")
+                        guard cleared.contains("Success") else { throw ArcadeError("The console refused to reset its menu: \(cleared)") }
+                        _ = try cable.sh("am start -n \(ADB.menuActivity)")
+                    }
+                }
                 guard try s.exists("gameconsole.db") else { throw ArcadeError("The console can't see a catalogue on its card. Put the edited card in the console first.") }
                 // The menu deletes this marker every time it opens, so write it again just before the reset.
                 // No force-stop first: the home screen would restart at once and use the marker up.
                 let flag = Self.temp()
                 try Data().write(to: flag)
                 try s.put(flag, to: "gameconsole.db.state")
-                let cleared = try s.sh("pm clear \(ADB.menuApp)")
-                guard cleared.contains("Success") else { throw ArcadeError("The console refused to reset its menu: \(cleared)") }
-                _ = try s.sh("am start -n \(ADB.menuActivity)")
+                try restart()
                 for _ in 0..<45 {
                     Thread.sleep(forTimeInterval: 2)
                     if try !s.exists("gameconsole.db.state") { return true }

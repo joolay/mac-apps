@@ -30,6 +30,10 @@ public class Server {
     public interface Peer { void seen(String address); }
     public Peer peer;
 
+    /** Restarts the console's menu. Returns null on success, otherwise what went wrong. */
+    public interface Reloader { String reload(File root); }
+    public Reloader reloader;
+
     public File root() {
         if (views != null) for (File f : views) if (new File(f, "gameconsole.db").canWrite()) return f;
         return root;
@@ -147,6 +151,10 @@ public class Server {
                 reply(out, new byte[0]);
             } else if (cmd.equals("DELETE")) {
                 if (!file(rel).delete()) throw new IOException("couldn't remove the file");
+                reply(out, new byte[0]);
+            } else if (cmd.equals("RELOAD") && reloader != null) {
+                String problem = reloader.reload(root());
+                if (problem != null) throw new IOException(problem);
                 reply(out, new byte[0]);
             } else if (cmd.equals("CRASH")) {
                 ByteArrayOutputStream text = new ByteArrayOutputStream();
