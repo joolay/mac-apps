@@ -418,11 +418,9 @@ final class Model: ObservableObject {
             let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Reading the console's memory")
             defer { ProcessInfo.processInfo.endActivity(awake) }
             try await Self.background {
-                try FileManager.default.createDirectory(at: folder.appendingPathComponent("partitions"), withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 self.say("Now: switch the console fully off, unplug it, then plug its cable into the Mac. Don't press anything.")
-                // One connection for everything. The names are relative because the tool splits on spaces.
-                let log = try Firmware.run(["multi", "printgpt;rl partitions;rf flash.bin"], in: folder,
-                                           progress: self.fraction, say: self.say, stop: { stop.stop })
+                let log = try Firmware.run(["rf", "flash.bin"], in: folder, progress: self.fraction, say: self.say, stop: { stop.stop })
                 self.say("Checking the backup…")
                 try Firmware.check(folder, log: log)
             }
@@ -432,7 +430,7 @@ final class Model: ObservableObject {
 
     func restoreFirmware(_ backup: URL) {
         let stop = stopFlag
-        job("Preparing to restore Android…") {
+        job("Preparing to restore the firmware…") {
             try await Firmware.setUp(say: self.say)
             let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Writing the console's memory")
             defer { ProcessInfo.processInfo.endActivity(awake) }
@@ -440,12 +438,11 @@ final class Model: ObservableObject {
                 let args = try Firmware.restoreArguments(backup)
                 self.say("Now: switch the console fully off, unplug it, then plug its cable into the Mac. Don't unplug until this says it finished.")
                 let log = try Firmware.run(args, in: backup, progress: self.fraction, say: self.say, stop: { stop.stop })
-                let wrote = log.components(separatedBy: "Wrote partitions/").count - 1
-                guard wrote == args[1].split(separator: ",").count, !log.contains("Failed to write") else {
+                guard log.contains("Wrote flash.bin to sector"), !log.contains("Failed to write") else {
                     throw ArcadeError("The restore didn't finish. Don't switch the console on; run it again, and send Claude the firmware log.")
                 }
             }
-            self.note("Android restored from \(backup.lastPathComponent). Unplug the console and switch it on.")
+            self.note("Firmware restored from \(backup.lastPathComponent). Unplug the console and switch it on.")
         }
     }
 

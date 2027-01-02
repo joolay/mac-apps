@@ -11,9 +11,6 @@ enum Firmware {
     static var tool: URL { support.appendingPathComponent("mtkclient-\(commit)") }
     static var python: URL { support.appendingPathComponent("mtk-venv/bin/python3") }
     static var runner: URL { support.appendingPathComponent("mtk-run.py") }
-    /// Partitions a restore writes back. The boot loader and the radio data are deliberately not among them.
-    static let restorable = ["android", "system", "bootimg", "boot", "recovery", "usrdata", "userdata"]
-
     // pyusb doesn't find the libusb that comes with libusb-package by itself.
     static let runnerSource = """
     import runpy, sys
@@ -25,6 +22,9 @@ enum Firmware {
         sys.exit("The USB library did not load.")
     tool = sys.argv.pop(1)
     sys.path.insert(0, tool)
+    # The tool's fast reads overflow on macOS with this console, so keep to whole USB packets.
+    from mtkclient.Library.Connection.usblib import UsbClass
+    UsbClass.set_fast_mode = lambda self, enabled: None
     sys.argv[0] = tool + "/mtk.py"
     runpy.run_path(sys.argv[0], run_name="__main__")
     """
@@ -130,11 +130,6 @@ enum Firmware {
 
     private static func size(_ url: URL) -> Int { (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
 
-    static func partitions(_ backup: URL) -> [URL] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: backup.appendingPathComponent("partitions"), includingPropertiesForKeys: [.fileSizeKey])) ?? []
-        return files.filter { $0.pathExtension == "bin" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-    }
-
     static func sha256(_ url: URL) throws -> String {
         let h = try FileHandle(forReadingFrom: url)
         var hash = SHA256()
@@ -142,35 +137,45 @@ enum Firmware {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Marks a backup as complete only if the whole memory and the partitions really arrived.
+    /// Whether the copy holds an Android boot image, which a real copy of the console's memory does.
+    static func holdsAndroid(_ url: URL) throws -> Bool {
+        let h = try FileHandle(forReadingFrom: url)
+        let magic = Data("ANDROID!".utf8)
+        var carry = Data()
+        for _ in 0..<128 {
+            let found = try autoreleasepool { () -> Bool? in
+                guard let chunk = try h.read(upToCount: 4 << 20), !chunk.isEmpty else { return nil }
+                let both = carry + chunk
+                carry = Data(both.suffix(magic.count - 1))
+                return both.range(of: magic) != nil
+            }
+            guard let found else { return false }
+            if found { return true }
+        }
+        return false
+    }
+
+    /// Marks a backup as complete only if the whole memory really arrived.
     static func check(_ backup: URL, log: String) throws {
         let full = backup.appendingPathComponent("flash.bin")
         guard let expected = flashSize(log), expected > 0, size(full) == expected else {
             throw ArcadeError("The backup is incomplete, so it isn't marked usable. Use Copy firmware log and paste it to Claude.")
         }
-        let parts = partitions(backup).filter { size($0) > 0 }
-        guard parts.contains(where: { ["android", "system"].contains($0.deletingPathExtension().lastPathComponent.lowercased()) }) else {
-            throw ArcadeError("The Android partition didn't save, so this backup isn't marked usable.")
-        }
-        var sums = ["flash.bin": try sha256(full)]
-        for p in parts { sums["partitions/\(p.lastPathComponent)"] = try sha256(p) }
-        try JSONEncoder().encode(sums).write(to: backup.appendingPathComponent("complete.json"))
+        guard try holdsAndroid(full) else { throw ArcadeError("The copy doesn't look like the console's Android, so it isn't marked usable.") }
+        try JSONEncoder().encode(["flash.bin": try sha256(full)]).write(to: backup.appendingPathComponent("complete.json"))
     }
 
     static func complete(_ backup: URL) -> Bool { FileManager.default.fileExists(atPath: backup.appendingPathComponent("complete.json").path) }
 
-    /// The `w` command that puts the Android partitions of a checked backup back.
+    /// The command that writes a checked copy back. The boot loader lives outside this area and is never written.
     static func restoreArguments(_ backup: URL) throws -> [String] {
         guard let data = try? Data(contentsOf: backup.appendingPathComponent("complete.json")),
-              let sums = try? JSONDecoder().decode([String: String].self, from: data) else {
+              let sums = try? JSONDecoder().decode([String: String].self, from: data), let sum = sums["flash.bin"] else {
             throw ArcadeError("That backup never finished, so it can't be restored.")
         }
-        let parts = partitions(backup).filter { restorable.contains($0.deletingPathExtension().lastPathComponent.lowercased()) }
-        guard !parts.isEmpty else { throw ArcadeError("That backup has no Android partitions.") }
-        for p in parts where try sha256(p) != sums["partitions/\(p.lastPathComponent)"] {
-            throw ArcadeError("\(p.lastPathComponent) has changed since it was backed up. Nothing was written to the console.")
+        guard try sha256(backup.appendingPathComponent("flash.bin")) == sum else {
+            throw ArcadeError("The backup file has changed since it was made. Nothing was written to the console.")
         }
-        return ["w", parts.map { $0.deletingPathExtension().lastPathComponent }.joined(separator: ","),
-                parts.map { "partitions/\($0.lastPathComponent)" }.joined(separator: ",")]
+        return ["wf", "flash.bin"]
     }
 }

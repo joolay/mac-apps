@@ -234,7 +234,7 @@ struct BackupsView: View {
                             Text(url.lastPathComponent)
                             if !Firmware.complete(url) { Text("not finished").foregroundStyle(.orange) }
                             Spacer()
-                            Button("Restore Android…") { chosenFirmware = url }.disabled(!Firmware.complete(url) || model.busy)
+                            Button("Restore firmware…") { chosenFirmware = url }.disabled(!Firmware.complete(url) || model.busy)
                         }
                     }
                     Button("Copy firmware log") { model.copyFirmwareLog() }.disabled(model.firmwareBackups.isEmpty)
@@ -285,9 +285,9 @@ struct BackupsView: View {
             Text("This only reads from the console. The first time, it downloads the mtkclient tool and a copy of Python. When asked, switch the console off, unplug it, then plug it in. It can take a long while and needs several gigabytes free.")
         }
         .confirmationDialog("Write this firmware back to the console?", isPresented: Binding(get: { chosenFirmware != nil }, set: { if !$0 { chosenFirmware = nil } }), presenting: chosenFirmware) { url in
-            Button("Overwrite the console's Android", role: .destructive) { model.restoreFirmware(url) }
+            Button("Overwrite the console's memory", role: .destructive) { model.restoreFirmware(url) }
         } message: { _ in
-            Text("Only for a console that no longer starts properly. This overwrites Android, its apps and its settings with the backup's. An interrupted write can leave the console unusable until it is restored again.")
+            Text("Only for a console that no longer starts properly. This overwrites Android, its apps, settings and internal files with the backup's, and takes a long while. An interrupted write can leave the console unusable until it is restored again.")
         }
         .confirmationDialog("Restore this game list?", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }), presenting: chosen) { url in
             Button("Restore") { model.restore(url) }
