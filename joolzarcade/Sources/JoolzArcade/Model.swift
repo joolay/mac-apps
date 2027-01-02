@@ -68,6 +68,12 @@ final class Model: ObservableObject {
 
     nonisolated private static func temp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("ja-\(UUID().uuidString).db") }
 
+    /// The console being worked on. The PS202 is the only one supported so far.
+    nonisolated static let device = "PS202"
+
+    /// Whether the current device already has its original backup of this kind.
+    func has(_ kind: String) -> Bool { Vault.hasOriginal(kind, device: Self.device, in: library) }
+
     nonisolated private static func stamp() -> String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm.ss"; return f.string(from: Date())
     }
@@ -148,16 +154,15 @@ final class Model: ObservableObject {
         removals = []; additions = []
         Artwork.clear()
         artVersion += 1
-        // Keep a copy of every catalogue as first seen, so there is always something to go back to.
+        // Keep the first game list seen for this device: the original to go back to.
         let lib = library
         let saved = try await Self.background { () -> Bool in
             let folder = lib.appendingPathComponent("Backups")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let have = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            if try have.contains(where: { try $0.pathExtension == "db" && Self.hash($0) == digest }) { return false }
+            if Vault.hasOriginal("Backups", device: Self.device, in: lib) { return false }
             let local = Self.temp()
             try s.get("gameconsole.db", to: local)
-            try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()).db"))
+            try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()) [\(Self.device)].db"))
             return true
         }
         refreshLibrary()
@@ -195,7 +200,9 @@ final class Model: ObservableObject {
                 let work = Self.temp()
                 try s.get("gameconsole.db", to: work)
                 guard try Self.hash(work) == expected else { throw ArcadeError("The catalogue changed since it was read. Connect again first.") }
-                try fm.copyItem(at: work, to: backups.appendingPathComponent("gameconsole \(Self.stamp()).db"))
+                if !Vault.hasOriginal("Backups", device: Self.device, in: lib) {
+                    try fm.copyItem(at: work, to: backups.appendingPathComponent("gameconsole \(Self.stamp()) [\(Self.device)].db"))
+                }
                 try Catalog.apply(to: work, removing: ids, adding: new)
                 for a in new {
                     if try s.exists(a.path) { throw ArcadeError("\(a.file) is already on the card. Nothing in the catalogue was changed.") }
@@ -288,14 +295,14 @@ final class Model: ObservableObject {
     }
 
     func backUpCatalogue() {
-        guard let s = store else { return }
+        guard let s = store, !alreadyHave("Backups") else { return }
         let folder = library.appendingPathComponent("Backups")
         job("Backing up the game list…") {
             try await Self.background {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let local = Self.temp()
                 try s.get("gameconsole.db", to: local)
-                try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()).db"))
+                try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()) [\(Self.device)].db"))
             }
             self.note("Game list backed up.")
         }
@@ -303,7 +310,8 @@ final class Model: ObservableObject {
 
     func backUpCard() {
         guard let card = (store as? CardStore)?.root else { note("Put the card in your Mac and open it first."); return }
-        let folder = library.appendingPathComponent("Card backups/\(Self.stamp())"), stop = stopFlag
+        if alreadyHave("Card backups") { return }
+        let folder = library.appendingPathComponent("Card backups/\(Self.stamp()) [\(Self.device)]"), stop = stopFlag
         job("Backing up the whole card. This takes a while…") {
             try await Self.background {
                 try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -345,6 +353,27 @@ final class Model: ObservableObject {
 
     // MARK: Backups
 
+    /// Failed attempts, and any successful backup beyond the original of its kind.
+    var unneededBackups: [URL] { busy ? [] : Vault.failedBackups(in: library) + Vault.extraBackups(in: library) }
+
+    /// One original is kept of each kind for each device. It has to be deleted before a new one is made.
+    private func alreadyHave(_ kind: String) -> Bool {
+        guard Vault.hasOriginal(kind, device: Self.device, in: library) else { return false }
+        note("You already have this device's original backup. Delete it on the Backups page if you want a new one.")
+        return true
+    }
+
+    /// Moves backups to the Trash, so a wrong click can be undone.
+    func trash(_ urls: [URL]) {
+        guard !busy else { return }
+        var moved = 0
+        for url in urls {
+            do { try FileManager.default.trashItem(at: url, resultingItemURL: nil); moved += 1 }
+            catch { note("\(url.lastPathComponent) couldn't go to the Trash: \(error.localizedDescription) Use Show in Finder to delete it."); return }
+        }
+        note(moved == 1 ? "Backup moved to the Trash." : "\(moved) backups moved to the Trash.")
+    }
+
     var backups: [URL] {
         let folder = library.appendingPathComponent("Backups")
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
@@ -358,7 +387,9 @@ final class Model: ObservableObject {
             try await Self.background {
                 let current = Self.temp()
                 try s.get("gameconsole.db", to: current)
-                try FileManager.default.copyItem(at: current, to: lib.appendingPathComponent("Backups/gameconsole \(Self.stamp()) before restore.db"))
+                if !Vault.hasOriginal("Backups", device: Self.device, in: lib) {
+                    try FileManager.default.copyItem(at: current, to: lib.appendingPathComponent("Backups/gameconsole \(Self.stamp()) original [\(Self.device)].db"))
+                }
                 try s.put(backup, to: "gameconsole.db")
                 let flag = Self.temp()
                 try Data().write(to: flag)
@@ -412,7 +443,8 @@ final class Model: ObservableObject {
     private nonisolated func fraction(_ f: Double) { Task { @MainActor in self.progress = f } }
 
     func backUpFirmware() {
-        let folder = library.appendingPathComponent("Firmware backups/\(Self.stamp())"), stop = stopFlag
+        if alreadyHave("Firmware backups") { return }
+        let folder = library.appendingPathComponent("Firmware backups/\(Self.stamp()) [\(Self.device)]"), stop = stopFlag
         job("Preparing the firmware backup…") {
             try await Firmware.setUp(say: self.say)
             let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Reading the console's memory")
@@ -642,7 +674,8 @@ final class Model: ObservableObject {
 
     func backUpConsole() {
         guard let adb = ADB.find() else { note("Install adb first."); return }
-        let folder = library.appendingPathComponent("Console backups/\(Self.stamp())")
+        if alreadyHave("Console backups") { return }
+        let folder = library.appendingPathComponent("Console backups/\(Self.stamp()) [\(Self.device)]")
         job("Backing up the console's storage and apps…") {
             try await Self.background {
                 try Support.backUpConsole(AdbStore(adb: adb, serial: try adb.console()), to: folder)

@@ -92,6 +92,19 @@ enum SelfTest {
                 if try Firmware.restoreArguments(folder) != ["wf", "flash.bin"] { throw ArcadeError("wrong restore command") }
                 try Data(count: 4096).write(to: full)
                 if (try? Firmware.restoreArguments(folder)) != nil { throw ArcadeError("a changed backup would be restored") }
+
+                let lib = folder.appendingPathComponent("library")
+                for name in ["Card backups/a", "Card backups/b.unfinished", "Console backups/c.unfinished", "Firmware backups/d", "Firmware backups/e"] {
+                    try FileManager.default.createDirectory(at: lib.appendingPathComponent(name), withIntermediateDirectories: true)
+                }
+                try Data().write(to: lib.appendingPathComponent("Firmware backups/e/complete.json"))
+                let failed = Vault.failedBackups(in: lib).map(\.lastPathComponent).sorted()
+                if failed != ["b.unfinished", "c.unfinished", "d"] { throw ArcadeError("failed backups: \(failed)") }
+                try FileManager.default.createDirectory(at: lib.appendingPathComponent("Card backups/z"), withIntermediateDirectories: true)
+                let extra = Vault.extraBackups(in: lib).map(\.lastPathComponent)
+                if extra != ["z"] { throw ArcadeError("the original would not be the one kept: \(extra)") }
+                try FileManager.default.createDirectory(at: lib.appendingPathComponent("Card backups/zz [Y3506]"), withIntermediateDirectories: true)
+                if Vault.extraBackups(in: lib).map(\.lastPathComponent) != ["z"] { throw ArcadeError("another device's original would be removed") }
                 if Firmware.percent("Progress: |##| 12.5% Read 45.0% x") != 0.45 { throw ArcadeError("progress") }
                 print("FIRMWARE OK"); exit(0)
             } catch { print("error: \(error.localizedDescription)"); exit(1) }

@@ -59,6 +59,48 @@ enum Vault {
         try fm.moveItem(at: partial, to: folder)
     }
 
+    /// Backups that were stopped or hit an error: half-made card and console copies, and firmware copies never checked.
+    static func failedBackups(in library: URL) -> [URL] {
+        func inside(_ name: String) -> [URL] {
+            let folder = library.appendingPathComponent(name)
+            return (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        }
+        let halfMade = (inside("Card backups") + inside("Console backups")).filter { $0.pathExtension == "unfinished" }
+        return halfMade + inside("Firmware backups").filter { !Firmware.complete($0) }
+    }
+
+    /// Successful backups of one kind, oldest (the original) first.
+    static func goodBackups(_ kind: String, in library: URL) -> [URL] {
+        let found = (try? FileManager.default.contentsOfDirectory(at: library.appendingPathComponent(kind), includingPropertiesForKeys: nil,
+                                                                  options: .skipsHiddenFiles)) ?? []
+        let good = found.filter {
+            switch kind {
+            case "Backups": return $0.pathExtension == "db"
+            case "Firmware backups": return Firmware.complete($0)
+            default: return $0.pathExtension != "unfinished"
+            }
+        }
+        return good.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// The device a backup came from, written in its name as "[…]". Older backups have none and are all from the PS202.
+    static func device(of backup: URL) -> String {
+        let name = backup.lastPathComponent
+        guard let open = name.lastIndex(of: "["), let close = name.lastIndex(of: "]"), open < close else { return "PS202" }
+        return String(name[name.index(after: open)..<close])
+    }
+
+    /// Everything but each device's original of each kind.
+    static func extraBackups(in library: URL) -> [URL] {
+        ["Backups", "Card backups", "Console backups", "Firmware backups"].flatMap { kind in
+            Dictionary(grouping: goodBackups(kind, in: library), by: device).sorted { $0.key < $1.key }.flatMap { $0.value.dropFirst() }
+        }
+    }
+
+    static func hasOriginal(_ kind: String, device wanted: String, in library: URL) -> Bool {
+        goodBackups(kind, in: library).contains { device(of: $0) == wanted }
+    }
+
     /// Puts back every file from a full backup that is missing or different on the card. Never deletes anything.
     static func putBack(_ backup: URL, to card: URL, progress: Progress) throws -> Int {
         let list = try files(in: backup)

@@ -86,7 +86,7 @@ struct ConsoleView: View {
                 Text("It starts with the console. Reloading the console's menu still needs the cable.")
             }
             Section("2. Make changes") {
-                Text("Mark games in Games, then save them in Changes. A backup is taken first.")
+                Text("Mark games in Games, then save them in Changes. Your original game list stays backed up.")
             }
             Section("3. Reload the console") {
                 Text("With the card in the console and the console connected, this makes its menu read the new list.")
@@ -214,15 +214,24 @@ struct BackupsView: View {
     @State private var chosenConsole: URL?
     @State private var chosenFirmware: URL?
     @State private var confirmFirmware = false
+    @State private var doomed: [URL] = []
+
+    private func delete(_ url: URL) -> some View {
+        Button { doomed = [url] } label: { Image(systemName: "trash") }
+            .help("Delete this backup").disabled(model.busy)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected)
-                Button("Back up whole card") { model.backUpCard() }.disabled(!model.isCard)
-                Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady)
+                Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected || model.has("Backups"))
+                Button("Back up whole card") { model.backUpCard() }.disabled(!model.isCard || model.has("Card backups"))
+                Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady || model.has("Console backups"))
                 Button("Back up firmware…") { confirmFirmware = true }
+                    .disabled(model.has("Firmware backups"))
                 Button("Show in Finder") { NSWorkspace.shared.open(model.library) }
+                Button("Keep only originals (\(model.unneededBackups.count))") { doomed = model.unneededBackups }
+                    .help("Remove failed attempts and extra copies").disabled(model.unneededBackups.isEmpty)
             }
             .disabled(model.busy)
             if !model.connected { Text("Open the card or console on the Console page to back up or restore.").foregroundStyle(.orange) }
@@ -235,6 +244,7 @@ struct BackupsView: View {
                             if !Firmware.complete(url) { Text("not finished").foregroundStyle(.orange) }
                             Spacer()
                             Button("Restore firmware…") { chosenFirmware = url }.disabled(!Firmware.complete(url) || model.busy)
+                            delete(url)
                         }
                     }
                     Button("Copy firmware log") { model.copyFirmwareLog() }.disabled(model.firmwareBackups.isEmpty)
@@ -246,6 +256,7 @@ struct BackupsView: View {
                             Text(url.deletingPathExtension().lastPathComponent)
                             Spacer()
                             Button("Restore…") { chosen = url }.disabled(!model.connected || model.busy)
+                            delete(url)
                         }
                     }
                 }
@@ -256,6 +267,7 @@ struct BackupsView: View {
                             Text(url.lastPathComponent)
                             Spacer()
                             Button("Copy back…") { chosenConsole = url }.disabled(!model.adbReady || model.busy)
+                            delete(url)
                         }
                     }
                 }
@@ -273,12 +285,19 @@ struct BackupsView: View {
                             Text(url.lastPathComponent)
                             Spacer()
                             Button("Put back…") { chosenCard = url }.disabled(!model.isCard || model.busy)
+                            delete(url)
                         }
                     }
                 }
             }
         }
         .padding()
+        .confirmationDialog(doomed.count == 1 ? "Delete this backup?" : "Delete \(doomed.count) extra and failed backups?",
+                            isPresented: Binding(get: { !doomed.isEmpty }, set: { if !$0 { doomed = [] } })) {
+            Button("Move to Trash", role: .destructive) { model.trash(doomed) }
+        } message: {
+            Text("\(doomed.map { $0.deletingLastPathComponent().lastPathComponent + ": " + $0.lastPathComponent }.joined(separator: "\n"))\n\nYou can get it back from the Trash. The disk space is freed when you empty the Trash.")
+        }
         .confirmationDialog("Back up the console's firmware?", isPresented: $confirmFirmware) {
             Button("Start") { model.backUpFirmware() }
         } message: {
