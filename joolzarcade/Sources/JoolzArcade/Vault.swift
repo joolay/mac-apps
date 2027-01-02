@@ -69,6 +69,25 @@ enum Vault {
         return halfMade + inside("Firmware backups").filter { !Firmware.complete($0) }
     }
 
+    /// Successful backups of one kind, oldest (the original) first.
+    static func goodBackups(_ kind: String, in library: URL) -> [URL] {
+        let found = (try? FileManager.default.contentsOfDirectory(at: library.appendingPathComponent(kind), includingPropertiesForKeys: nil,
+                                                                  options: .skipsHiddenFiles)) ?? []
+        let good = found.filter {
+            switch kind {
+            case "Backups": return $0.pathExtension == "db"
+            case "Firmware backups": return Firmware.complete($0)
+            default: return $0.pathExtension != "unfinished"
+            }
+        }
+        return good.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// Everything but the original of each kind.
+    static func extraBackups(in library: URL) -> [URL] {
+        ["Backups", "Card backups", "Console backups", "Firmware backups"].flatMap { goodBackups($0, in: library).dropFirst() }
+    }
+
     /// Puts back every file from a full backup that is missing or different on the card. Never deletes anything.
     static func putBack(_ backup: URL, to card: URL, progress: Progress) throws -> Int {
         let list = try files(in: backup)

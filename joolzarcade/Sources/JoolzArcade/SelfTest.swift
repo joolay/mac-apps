@@ -100,6 +100,9 @@ enum SelfTest {
                 try Data().write(to: lib.appendingPathComponent("Firmware backups/e/complete.json"))
                 let failed = Vault.failedBackups(in: lib).map(\.lastPathComponent).sorted()
                 if failed != ["b.unfinished", "c.unfinished", "d"] { throw ArcadeError("failed backups: \(failed)") }
+                try FileManager.default.createDirectory(at: lib.appendingPathComponent("Card backups/z"), withIntermediateDirectories: true)
+                let extra = Vault.extraBackups(in: lib).map(\.lastPathComponent)
+                if extra != ["z"] { throw ArcadeError("the original would not be the one kept: \(extra)") }
                 if Firmware.percent("Progress: |##| 12.5% Read 45.0% x") != 0.45 { throw ArcadeError("progress") }
                 print("FIRMWARE OK"); exit(0)
             } catch { print("error: \(error.localizedDescription)"); exit(1) }

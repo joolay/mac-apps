@@ -86,7 +86,7 @@ struct ConsoleView: View {
                 Text("It starts with the console. Reloading the console's menu still needs the cable.")
             }
             Section("2. Make changes") {
-                Text("Mark games in Games, then save them in Changes. A backup is taken first.")
+                Text("Mark games in Games, then save them in Changes. Your original game list stays backed up.")
             }
             Section("3. Reload the console") {
                 Text("With the card in the console and the console connected, this makes its menu read the new list.")
@@ -224,13 +224,14 @@ struct BackupsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected)
-                Button("Back up whole card") { model.backUpCard() }.disabled(!model.isCard)
-                Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady)
+                Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected || !model.backups.isEmpty)
+                Button("Back up whole card") { model.backUpCard() }.disabled(!model.isCard || !model.cardBackups.isEmpty)
+                Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady || !model.consoleBackups.isEmpty)
                 Button("Back up firmware…") { confirmFirmware = true }
+                    .disabled(model.firmwareBackups.contains { Firmware.complete($0) })
                 Button("Show in Finder") { NSWorkspace.shared.open(model.library) }
-                Button("Clear failed attempts (\(model.failedAttempts.count))") { doomed = model.failedAttempts }
-                    .disabled(model.failedAttempts.isEmpty)
+                Button("Keep only originals (\(model.unneededBackups.count))") { doomed = model.unneededBackups }
+                    .help("Remove failed attempts and extra copies").disabled(model.unneededBackups.isEmpty)
             }
             .disabled(model.busy)
             if !model.connected { Text("Open the card or console on the Console page to back up or restore.").foregroundStyle(.orange) }
@@ -291,11 +292,11 @@ struct BackupsView: View {
             }
         }
         .padding()
-        .confirmationDialog(doomed.count == 1 ? "Delete this backup?" : "Delete \(doomed.count) failed attempts?",
+        .confirmationDialog(doomed.count == 1 ? "Delete this backup?" : "Delete \(doomed.count) extra and failed backups?",
                             isPresented: Binding(get: { !doomed.isEmpty }, set: { if !$0 { doomed = [] } })) {
             Button("Move to Trash", role: .destructive) { model.trash(doomed) }
         } message: {
-            Text("\(doomed.map(\.lastPathComponent).joined(separator: ", "))\n\nYou can get it back from the Trash. The disk space is freed when you empty the Trash.")
+            Text("\(doomed.map { $0.deletingLastPathComponent().lastPathComponent + ": " + $0.lastPathComponent }.joined(separator: "\n"))\n\nYou can get it back from the Trash. The disk space is freed when you empty the Trash.")
         }
         .confirmationDialog("Back up the console's firmware?", isPresented: $confirmFirmware) {
             Button("Start") { model.backUpFirmware() }
