@@ -104,18 +104,28 @@ enum VamanOS {
         p.standardOutput = write; p.standardError = write
         let read = try FileHandle(forReadingFrom: out)
         var text = "", answered = false
+        var lastChangeLength = 0, lastChangeAt = Date()
         try p.run()
         defer { if p.isRunning { p.terminate() }; try? input.fileHandleForWriting.close() }
         while true {
             let running = p.isRunning
             text += String(decoding: (try read.readToEnd()) ?? Data(), as: UTF8.self)
             say(String(text.suffix(4000)))
+            if text.utf8.count != lastChangeLength { lastChangeLength = text.utf8.count; lastChangeAt = Date() }
             if !answered, text.hasSuffix("> "), let token = Self.token(in: text) {
                 answered = true
                 let approved = onPrompt(token)
                 input.fileHandleForWriting.write(Data("\(approved ? token : "abort")\n".utf8))
+                lastChangeAt = Date() // the wait for a tap can take a while on its own; don't count that against it
             }
             if !running { break }
+            // vamanOS (or the adb it drives) can occasionally hang after the reboot it does mid-install,
+            // with nothing printed and the process never exiting. If the console shows the new OS despite
+            // this, the real work already happened; only our own tracking of it is stuck.
+            if running, Date().timeIntervalSince(lastChangeAt) > 480 {
+                p.terminate()
+                throw ArcadeError("vamanOS stopped responding (no change for 8 minutes) after:\n\(text.suffix(400))\nIf the console already shows the new OS, the install likely finished anyway — check it, then try again only if it didn't.")
+            }
             if stop() {
                 p.terminate()
                 if !answered { input.fileHandleForWriting.write(Data("abort\n".utf8)) }
