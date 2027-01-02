@@ -29,6 +29,29 @@ enum Firmware {
     runpy.run_path(sys.argv[0], run_name="__main__")
     """
 
+    /// mtkclient needs a newer Python than macOS has, so a self-contained one is downloaded (python-build-standalone).
+    static let pythonRelease = "20261215"
+    static var ownPython: URL { support.appendingPathComponent("python/bin/python3") }
+
+    private static func installPython(say: (String) -> Void) async throws {
+        if FileManager.default.fileExists(atPath: ownPython.path) { return }
+        say("Downloading Python for the firmware tool…")
+        struct Asset: Decodable { let name: String; let browser_download_url: URL; let digest: String? }
+        struct Release: Decodable { let assets: [Asset] }
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/astral-sh/python-build-standalone/releases/tags/\(pythonRelease)")!)
+        // The build machine passes its own token so it isn't rate limited. Macs have none.
+        if let token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"] { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, reply) = try await URLSession.shared.data(for: request)
+        guard (reply as? HTTPURLResponse)?.statusCode == 200 else { throw ArcadeError("GitHub didn't list the Python download. Try again in an hour.") }
+        let assets = try JSONDecoder().decode(Release.self, from: data).assets
+        guard let asset = assets.first(where: { $0.name.hasPrefix("cpython-3.12.") && $0.name.hasSuffix("x86_64-apple-darwin-install_only.tar.gz") }),
+              let digest = asset.digest else { throw ArcadeError("That Python download isn't there any more. Tell Claude.") }
+        let (file, response) = try await URLSession.shared.download(from: asset.browser_download_url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ArcadeError("Python didn't download. Try again.") }
+        guard "sha256:" + (try sha256(file)) == digest else { throw ArcadeError("The Python download was damaged. Try again.") }
+        guard try shell("/usr/bin/tar", ["-xzf", file.path, "-C", support.path]).code == 0 else { throw ArcadeError("Python didn't unpack.") }
+    }
+
     static var ready: Bool { FileManager.default.fileExists(atPath: support.appendingPathComponent("mtk-ready-\(commit)").path) }
 
     static func setUp(say: @escaping (String) -> Void) async throws {
@@ -36,10 +59,6 @@ enum Firmware {
         try fm.createDirectory(at: support, withIntermediateDirectories: true)
         try runnerSource.write(to: runner, atomically: true, encoding: .utf8)
         if ready { return }
-        guard try shell("/usr/bin/xcode-select", ["-p"]).code == 0 else {
-            _ = try shell("/usr/bin/xcode-select", ["--install"])
-            throw ArcadeError("Your Mac needs Apple's command line tools first. Accept the window that just opened, wait for it to finish, then try again.")
-        }
         say("Downloading the firmware tool (mtkclient)…")
         let url = URL(string: "https://codeload.github.com/bkerler/mtkclient/zip/\(commit)")!
         let (zip, response) = try await URLSession.shared.download(from: url)
@@ -50,9 +69,10 @@ enum Firmware {
             guard r.code == 0 else { throw ArcadeError("Setting up the firmware tool failed: \(r.out.suffix(400))") }
         }
         try must("/usr/bin/ditto", ["-x", "-k", zip.path, support.path])
+        try await installPython(say: say)
         say("Setting up the firmware tool. This happens once…")
         try? fm.removeItem(at: support.appendingPathComponent("mtk-venv"))
-        try must("/usr/bin/python3", ["-m", "venv", support.appendingPathComponent("mtk-venv").path])
+        try must(ownPython.path, ["-m", "venv", support.appendingPathComponent("mtk-venv").path])
         try must(python.path, ["-m", "pip", "install", "--quiet", "--only-binary=:all:",
                                "pyusb==1.3.1", "pyserial==3.5", "colorama==0.4.6", "libusb-package", "pycryptodome", "pycryptodomex"])
         try must(python.path, ["-I", runner.path, tool.path, "--help"])

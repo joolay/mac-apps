@@ -40,6 +40,8 @@ jobs:
           fi
           cat test.log
       - name: Set up the firmware tool
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           if ! arch -x86_64 JoolzArcade.app/Contents/MacOS/JoolzArcade --firmwaretest > fw.log 2>&1; then
             tail -8 fw.log | while IFS= read -r l; do echo "::error::$l"; done

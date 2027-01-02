@@ -282,7 +282,7 @@ struct BackupsView: View {
         .confirmationDialog("Back up the console's firmware?", isPresented: $confirmFirmware) {
             Button("Start") { model.backUpFirmware() }
         } message: {
-            Text("This only reads from the console. The first time, it downloads the mtkclient tool. When asked, switch the console off, unplug it, then plug it in. It can take a long while and needs several gigabytes free.")
+            Text("This only reads from the console. The first time, it downloads the mtkclient tool and a copy of Python. When asked, switch the console off, unplug it, then plug it in. It can take a long while and needs several gigabytes free.")
         }
         .confirmationDialog("Write this firmware back to the console?", isPresented: Binding(get: { chosenFirmware != nil }, set: { if !$0 { chosenFirmware = nil } }), presenting: chosenFirmware) { url in
             Button("Overwrite the console's Android", role: .destructive) { model.restoreFirmware(url) }
