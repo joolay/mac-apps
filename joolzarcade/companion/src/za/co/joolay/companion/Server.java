@@ -26,6 +26,10 @@ public class Server {
     /** Other paths to the same card. The first that can be written is used; Android 4.4 has two views of it. */
     public File[] views;
 
+    /** Told the address of a Mac that has proved it knows the pairing code. */
+    public interface Peer { void seen(String address); }
+    public Peer peer;
+
     public File root() {
         if (views != null) for (File f : views) if (new File(f, "gameconsole.db").canWrite()) return f;
         return root;
@@ -112,6 +116,8 @@ public class Server {
         mac.init(new SecretKeySpec(code.getBytes("UTF-8"), "HmacSHA256"));
         String expected = hex(mac.doFinal((nonce + "\n" + f[0] + " " + f[1] + " " + f[2]).getBytes("UTF-8")));
         if (!expected.equals(f[3])) { out.write("ERR wrong pairing code\n".getBytes("UTF-8")); out.flush(); return; }
+
+        if (peer != null) peer.seen(s.getInetAddress().getHostAddress());
 
         long length = Long.parseLong(f[2]);
         try {

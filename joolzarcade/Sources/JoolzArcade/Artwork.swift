@@ -9,7 +9,7 @@ enum Artwork {
     private static let lock = NSLock()
     private static var indexCache: (stamp: String, index: [String: String]) = ("", [:])
 
-    private static func index(_ library: URL) -> [String: String] {
+    static func index(_ library: URL) -> [String: String] {
         let file = library.appendingPathComponent("library.json")
         let date = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date) ?? .distantPast
         let stamp = "\(file.path) \(date.timeIntervalSince1970)"
@@ -35,15 +35,20 @@ enum Artwork {
         await Task.detached(priority: .utility) { () -> NSImage? in
             let rel = Vault.artwork(game)
             let own = index(library)[Vault.key(console, game.path)].map { Vault.artwork(system: game.system, path: $0) }
+            // Your pick wins; scraped pictures otherwise only stand in when the game has none of its own.
+            let root = library.deletingLastPathComponent()
+            let key = ArtChoices.key(game.system, index(library)[Vault.key(console, game.path)] ?? game.path)
+            if let pick = ArtChoices.picked(root, key), let image = load(pick, size: size) { return image }
+            func scraped() -> NSImage? { ArtChoices.candidates(root, key).first.flatMap { load($0, size: size) } }
             if let own, let image = load(library.appendingPathComponent(own), size: size) { return image }
             // Pictures the scraper saved for games that aren't copied into the library yet.
             if let card = store as? CardStore, let image = load(card.root.appendingPathComponent(rel), size: size) { return image }
             if let image = load(library.appendingPathComponent(rel), size: size) { return image }
-            if store is CardStore { return nil }
-            guard fetch, let store else { return nil }
+            if store is CardStore { return scraped() }
+            guard fetch, let store else { return scraped() }
             let local = FileManager.default.temporaryDirectory.appendingPathComponent("ja-art-\(game.system)-\((rel as NSString).lastPathComponent)")
             if let image = load(local, size: size) { return image }
-            guard (try? store.get(rel, to: local)) != nil else { return nil }
+            guard (try? store.get(rel, to: local)) != nil else { return scraped() }
             return load(local, size: size)
         }.value
     }

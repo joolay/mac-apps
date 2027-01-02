@@ -28,7 +28,9 @@ struct Addition: Identifiable, Hashable {
     /// The folder on the card it goes into.
     var folder = ""
     var path: String { (folder.isEmpty ? "roms/\(system)" : folder) + "/" + file }
+    var art: URL?    // a picture to use instead of the one beside the file
     var image: URL? {
+        if let art { return art }
         let beside = source.deletingPathExtension().appendingPathExtension("png")
         let filed = source.deletingLastPathComponent().appendingPathComponent("images/\(base).png")
         return [beside, filed].first { FileManager.default.fileExists(atPath: $0.path) }

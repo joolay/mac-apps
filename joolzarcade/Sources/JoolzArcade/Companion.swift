@@ -68,8 +68,8 @@ struct WifiStore: Store {
 
     static func why(_ code: Int32) -> String {
         switch code {
-        case EHOSTUNREACH, ENETUNREACH, EPERM:
-            return "The Mac blocked or couldn't route it (error \(code)). In System Settings → Privacy & Security → Local Network, switch JoolzArcade off and on, then reopen it."
+        case EHOSTUNREACH, EHOSTDOWN, ENETUNREACH, EPERM:
+            return "The Mac can't find the console on the network (error \(code)). Install the companion again by cable. If that doesn't help, check System Settings → Privacy & Security → Local Network."
         case ECONNREFUSED: return "The console answered but the companion isn't listening (error \(code)). Restart the console, or install the companion again."
         case ETIMEDOUT: return "No answer in 5 seconds (error \(code)). Wake the console and check it's on the same Wi-Fi."
         default: return "\(String(cString: strerror(code))) (error \(code))."

@@ -206,6 +206,9 @@ struct LibraryView: View {
                     .frame(width: 100)
                     .disabled(model.busy)
                 } else { Spacer() }
+                Button("Scrape all") { model.scrape(games, mine: mine, boxes: 3, screens: false) }
+                    .disabled(model.busy || games.isEmpty)
+                    .help("Downloads pictures to choose from. Your own artwork is kept.")
             }
             .padding(10)
             if list { GameListView() }
@@ -242,7 +245,9 @@ struct LibraryView: View {
     /// Which games have a picture on the card or in the library, so rows can lead with those.
     private func findArt() async {
         let games = games, roots = [mine ? nil : model.cardRoot, model.gamesFolder].compactMap { $0 }
+        let library = model.library
         art = await Task.detached(priority: .utility) { () -> Set<Int> in
+            let scraped = ArtChoices.scraped(library)
             var have: [String: Set<String>] = [:]
             // The picture folders beside the games, each listed once.
             let folders = Set(games.map { ($0.path as NSString).deletingLastPathComponent } + games.map { ($0.shelfPath as NSString).deletingLastPathComponent })
@@ -254,7 +259,8 @@ struct LibraryView: View {
             }
             return Set(games.filter { g in
                 let name = (Vault.artwork(g) as NSString).lastPathComponent
-                return [g.path, g.shelfPath].contains { have[($0 as NSString).deletingLastPathComponent]?.contains(name) == true }
+                return scraped.contains(ArtChoices.key(g.system, g.path)) ||
+                    [g.path, g.shelfPath].contains { have[($0 as NSString).deletingLastPathComponent]?.contains(name) == true }
             }.map(\.id))
         }.value
     }
@@ -388,6 +394,7 @@ struct GameSheet: View {
                     Button("Not a problem") { model.markFine([game]) }
                 }
             }
+            if flag != .adult { ArtPicker(model: model, game: game, mine: mine) }
             Text(game.name).font(.title2.weight(.bold)).multilineTextAlignment(.center)
             Text([Shelves.name(game.system), d?.year, d?.developer, d?.genre].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
             if !game.chinese.isEmpty && game.chinese != game.name { Text(game.chinese).foregroundStyle(.secondary) }

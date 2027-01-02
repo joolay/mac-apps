@@ -11,6 +11,8 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         String token = getIntent().getStringExtra("token");
         if (token != null) getSharedPreferences("pairing", MODE_PRIVATE).edit().putString("token", token).commit();
+        String mac = getIntent().getStringExtra("mac");
+        if (mac != null) getSharedPreferences("pairing", MODE_PRIVATE).edit().putString("mac", mac).commit();
         startService(new Intent(this, CompanionService.class));
         final TextView text = new TextView(this);
         text.setTextSize(20);

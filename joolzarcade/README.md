@@ -27,3 +27,4 @@ Next: play games on the Mac with RetroArch, then the y3506 R36S clone and the Ga
 - 0.9.0: Non-English category; adult and strong violence flags (from names) with review and removal; no Chinese names in the list view.
 - 0.9.1: Wi-Fi check also tests the connection from the console side and the Mac network route.
 - 0.9.2: Non-English row moved to the end; the featured banner picks an English game.
+- 0.10.0: Scrape all, with a choice of artwork per game (originals kept); the companion contacts the Mac so Wi-Fi connects.

@@ -31,6 +31,9 @@ public class CompanionService extends Service {
         Server server = new Server(CARD, new Server.Token() {
             public String get() { return c.getSharedPreferences("pairing", MODE_PRIVATE).getString("token", ""); }
         }, new File(c.getFilesDir(), "crash.txt"), version(c));
+        server.peer = new Server.Peer() {
+            public void seen(String address) { c.getSharedPreferences("pairing", MODE_PRIVATE).edit().putString("mac", address).commit(); }
+        };
         server.views = new File[] { CARD, new File("/mnt/media_rw/sdcard1") };
         return server;
     }
@@ -86,6 +89,11 @@ public class CompanionService extends Service {
                             for (InterfaceAddress a : all.nextElement().getInterfaceAddresses()) {
                                 if (a.getBroadcast() != null) s.send(new DatagramPacket(hello, hello.length, a.getBroadcast(), BEACON_PORT));
                             }
+                        }
+                        // Also straight to the Mac: some routers stop the Mac finding the console until the console speaks first.
+                        for (String mac : getSharedPreferences("pairing", MODE_PRIVATE).getString("mac", "").split(",")) {
+                            if (mac.length() == 0 || mac.equals("none")) continue;
+                            try { s.send(new DatagramPacket(hello, hello.length, InetAddress.getByName(mac), BEACON_PORT)); } catch (Exception ignored) { }
                         }
                         s.close();
                     } catch (Exception ignored) { }
