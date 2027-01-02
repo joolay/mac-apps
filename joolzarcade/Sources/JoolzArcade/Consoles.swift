@@ -247,6 +247,7 @@ struct DeviceStrip: View {
             }
             .padding(14)
         }
+        .background(Color(white: 0.09))
         .disabled(model.busy)
         .sheet(isPresented: $adding) { AddDeviceView(model: model) { adding = false } }
     }
