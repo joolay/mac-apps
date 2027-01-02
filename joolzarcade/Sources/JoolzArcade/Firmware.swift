@@ -81,8 +81,10 @@ enum Firmware {
 
     /// The last percentage mtkclient printed, as 0...1.
     static func percent(_ text: String) -> Double? {
-        guard let r = text.range(of: #"\d+(\.\d+)?%"#, options: [.regularExpression, .backwards]) else { return nil }
-        return Double(text[r].dropLast()).map { $0 / 100 }
+        var found: Range<String.Index>?
+        var from = text.startIndex
+        while let r = text.range(of: #"\d+(\.\d+)?%"#, options: .regularExpression, range: from..<text.endIndex) { found = r; from = r.upperBound }
+        return found.flatMap { Double(text[$0].dropLast()) }.map { $0 / 100 }
     }
 
     /// The size of the console's memory as mtkclient reported it.
