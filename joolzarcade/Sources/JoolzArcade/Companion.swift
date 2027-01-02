@@ -8,6 +8,7 @@ struct WifiStore: Store {
     let port: UInt16
     let token: String
     var title: String { "Console over Wi-Fi (\(host))" }
+    var patience = 60    // seconds to wait for a reply
 
     func exists(_ rel: String) throws -> Bool { try request("EXISTS", rel).data == Data("YES".utf8) }
     func get(_ rel: String, to local: URL) throws {
@@ -30,6 +31,12 @@ struct WifiStore: Store {
 
     func reloadMenu() throws { _ = try request("RELOAD", "") }
 
+    func restoreLauncher() throws {
+        var slow = self
+        slow.patience = 600    // installing takes minutes on this console
+        _ = try slow.request("RESTORE", "")
+    }
+
     func crashReport() throws -> String { String(decoding: try request("CRASH", "").data, as: UTF8.self) }
 
     // MARK: The connection
@@ -44,7 +51,7 @@ struct WifiStore: Store {
         guard fd >= 0 else { throw ArcadeError("Couldn't open a network connection.") }
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-        var limit = timeval(tv_sec: 60, tv_usec: 0)
+        var limit = timeval(tv_sec: patience, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
         // Give up after 5 seconds if the console doesn't answer.

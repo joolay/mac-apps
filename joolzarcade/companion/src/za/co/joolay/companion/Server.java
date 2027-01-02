@@ -31,7 +31,7 @@ public class Server {
     public Peer peer;
 
     /** Restarts the console's menu. Returns null on success, otherwise what went wrong. */
-    public interface Reloader { String reload(File root); }
+    public interface Reloader { String reload(File root); String restore(); }
     public Reloader reloader;
 
     public File root() {
@@ -154,6 +154,10 @@ public class Server {
                 reply(out, new byte[0]);
             } else if (cmd.equals("RELOAD") && reloader != null) {
                 String problem = reloader.reload(root());
+                if (problem != null) throw new IOException(problem);
+                reply(out, new byte[0]);
+            } else if (cmd.equals("RESTORE") && reloader != null) {
+                String problem = reloader.restore();
                 if (problem != null) throw new IOException(problem);
                 reply(out, new byte[0]);
             } else if (cmd.equals("CRASH")) {

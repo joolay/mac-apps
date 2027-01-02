@@ -29,3 +29,4 @@ Next: play games on the Mac with RetroArch, then the y3506 R36S clone and the Ga
 - 0.9.2: Non-English row moved to the end; the featured banner picks an English game.
 - 0.10.0: Scrape all, with a choice of artwork per game (originals kept); the companion contacts the Mac so Wi-Fi connects.
 - 0.11.0: Reload the console menu over Wi-Fi, or from a button in the companion app on the console.
+- 0.12.0: Install a changed launcher that opens JoolzArcade, with automatic and manual restore of the original.
