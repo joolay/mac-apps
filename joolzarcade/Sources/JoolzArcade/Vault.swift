@@ -83,9 +83,22 @@ enum Vault {
         return good.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
-    /// Everything but the original of each kind.
+    /// The device a backup came from, written in its name as "[…]". Older backups have none and are all from the PS202.
+    static func device(of backup: URL) -> String {
+        let name = backup.lastPathComponent
+        guard let open = name.lastIndex(of: "["), let close = name.lastIndex(of: "]"), open < close else { return "PS202" }
+        return String(name[name.index(after: open)..<close])
+    }
+
+    /// Everything but each device's original of each kind.
     static func extraBackups(in library: URL) -> [URL] {
-        ["Backups", "Card backups", "Console backups", "Firmware backups"].flatMap { goodBackups($0, in: library).dropFirst() }
+        ["Backups", "Card backups", "Console backups", "Firmware backups"].flatMap { kind in
+            Dictionary(grouping: goodBackups(kind, in: library), by: device).sorted { $0.key < $1.key }.flatMap { $0.value.dropFirst() }
+        }
+    }
+
+    static func hasOriginal(_ kind: String, device wanted: String, in library: URL) -> Bool {
+        goodBackups(kind, in: library).contains { device(of: $0) == wanted }
     }
 
     /// Puts back every file from a full backup that is missing or different on the card. Never deletes anything.

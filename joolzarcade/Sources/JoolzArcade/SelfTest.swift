@@ -103,6 +103,8 @@ enum SelfTest {
                 try FileManager.default.createDirectory(at: lib.appendingPathComponent("Card backups/z"), withIntermediateDirectories: true)
                 let extra = Vault.extraBackups(in: lib).map(\.lastPathComponent)
                 if extra != ["z"] { throw ArcadeError("the original would not be the one kept: \(extra)") }
+                try FileManager.default.createDirectory(at: lib.appendingPathComponent("Card backups/zz [Y3506]"), withIntermediateDirectories: true)
+                if Vault.extraBackups(in: lib).map(\.lastPathComponent) != ["z"] { throw ArcadeError("another device's original would be removed") }
                 if Firmware.percent("Progress: |##| 12.5% Read 45.0% x") != 0.45 { throw ArcadeError("progress") }
                 print("FIRMWARE OK"); exit(0)
             } catch { print("error: \(error.localizedDescription)"); exit(1) }

@@ -224,11 +224,11 @@ struct BackupsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected || !model.backups.isEmpty)
-                Button("Back up whole card") { model.backUpCard() }.disabled(!model.isCard || !model.cardBackups.isEmpty)
-                Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady || !model.consoleBackups.isEmpty)
+                Button("Back up game list now") { model.backUpCatalogue() }.disabled(!model.connected || model.has("Backups"))
+                Button("Back up whole card") { model.backUpCard() }.disabled(!model.isCard || model.has("Card backups"))
+                Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady || model.has("Console backups"))
                 Button("Back up firmware…") { confirmFirmware = true }
-                    .disabled(model.firmwareBackups.contains { Firmware.complete($0) })
+                    .disabled(model.has("Firmware backups"))
                 Button("Show in Finder") { NSWorkspace.shared.open(model.library) }
                 Button("Keep only originals (\(model.unneededBackups.count))") { doomed = model.unneededBackups }
                     .help("Remove failed attempts and extra copies").disabled(model.unneededBackups.isEmpty)
