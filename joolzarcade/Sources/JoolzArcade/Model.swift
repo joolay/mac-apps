@@ -154,13 +154,12 @@ final class Model: ObservableObject {
         removals = []; additions = []
         Artwork.clear()
         artVersion += 1
-        // Keep a copy of every catalogue as first seen, so there is always something to go back to.
+        // Keep the first game list seen for this device: the original to go back to.
         let lib = library
         let saved = try await Self.background { () -> Bool in
             let folder = lib.appendingPathComponent("Backups")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let have = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            if try have.contains(where: { try $0.pathExtension == "db" && Self.hash($0) == digest }) { return false }
+            if Vault.hasOriginal("Backups", device: Self.device, in: lib) { return false }
             let local = Self.temp()
             try s.get("gameconsole.db", to: local)
             try FileManager.default.copyItem(at: local, to: folder.appendingPathComponent("gameconsole \(Self.stamp()) [\(Self.device)].db"))
