@@ -41,6 +41,13 @@ struct Scraper {
         return nil
     }
 
+    /// The best match, then the other releases of the same title.
+    static func variants(_ candidates: [String], in names: [String: [String]], limit: Int) -> [String] {
+        guard let first = best(candidates, in: names) else { return [] }
+        let others = (names[plain(first)] ?? []).filter { $0 != first }.sorted { ($0.count, $0) < ($1.count, $1) }
+        return Array(([first] + others).prefix(limit))
+    }
+
     static func group(_ names: [String]) -> [String: [String]] { Dictionary(grouping: names, by: plain) }
 
     /// Reads one of libretro's .dat lists: game name to value.
@@ -102,9 +109,9 @@ struct Scraper {
         return s
     }
 
-    static func picture(_ system: String, _ match: String) async throws -> Data? {
+    static func picture(_ system: String, _ match: String, kind: String = "Named_Boxarts") async throws -> Data? {
         guard let name = systems[system] else { return nil }
-        return try await fetch("https://thumbnails.libretro.com/\(encoded(name))/Named_Boxarts/\(encoded(match)).png")
+        return try await fetch("https://thumbnails.libretro.com/\(encoded(name))/\(kind)/\(encoded(match)).png")
     }
 
     /// Saves a picture as a PNG no bigger than the console needs.
@@ -129,6 +136,51 @@ struct Scraper {
     }
 
     struct Result { var pictures = 0, details = 0, notFound = 0, failed = 0 }
+
+    /// Downloads pictures to choose from into Scraped, beside the game's own picture, which isn't touched.
+    static func collect(_ games: [Game], console: String, library: URL, boxes: Int, screens: Bool,
+                        progress: (Int, Int) -> Void, stop: () -> Bool) async throws -> Result {
+        let fm = FileManager.default
+        let folder = library.appendingPathComponent("Games")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        var result = Result(), details = loadDetails(library)
+        let known = Vault.index(folder)
+        func save() { try? JSONEncoder().encode(details).write(to: library.appendingPathComponent("details.json"), options: .atomic) }
+        defer { save() }
+        var done = 0
+        for (system, list) in Dictionary(grouping: games, by: \.system).sorted(by: { $0.key < $1.key }) {
+            if stop() { break }
+            guard let source = try await source(for: system) else { done += list.count; result.notFound += list.count; continue }
+            for g in list {
+                if stop() { break }
+                done += 1
+                defer { progress(done, games.count); if done % 100 == 0 { save() } }
+                let stem = ((g.path as NSString).lastPathComponent as NSString).deletingPathExtension
+                let wanted = [stem, g.name]
+                let key = Vault.key(console, g.path)
+                if details[key] == nil, let match = best(wanted, in: source.names) {
+                    details[key] = Details(match: match, year: source.year[match], developer: source.developer[match], genre: source.genre[match])
+                    result.details += 1
+                }
+                let matches = variants(wanted, in: source.art, limit: boxes)
+                guard let first = matches.first else { result.notFound += 1; continue }
+                let into = ArtChoices.folder(library, ArtChoices.key(g.system, Vault.libraryPath(g, console: console, in: folder, index: known) ?? g.path))
+                var wantedFiles = matches.enumerated().map { (file: "\($0.offset + 1) \($0.element).png", kind: "Named_Boxarts", match: $0.element) }
+                if screens {
+                    wantedFiles += [(file: "8 Title screen.png", kind: "Named_Titles", match: first),
+                                    (file: "9 Screenshot.png", kind: "Named_Snaps", match: first)]
+                }
+                for item in wantedFiles {
+                    let to = into.appendingPathComponent(item.file)
+                    if fm.fileExists(atPath: to.path) { continue }
+                    do {
+                        if let data = try await picture(system, item.match, kind: item.kind) { try savePicture(data, to: to); result.pictures += 1 }
+                    } catch { result.failed += 1 }
+                }
+            }
+        }
+        return result
+    }
 
     /// Fills in what is missing. Existing pictures and details are never replaced.
     static func run(_ games: [Game], console: String, library: URL, card: URL?, writeCard: Bool,

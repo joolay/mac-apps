@@ -305,8 +305,12 @@ final class Model: ObservableObject {
 
     /// A game from the library, to be put on the open card when changes are saved.
     func addToConsole(_ game: Game) {
-        queue([Addition(source: gamesFolder.appendingPathComponent(game.path), system: game.system, name: game.name,
-                        folder: folder(for: game.system))])
+        var addition = Addition(source: gamesFolder.appendingPathComponent(game.path), system: game.system, name: game.name,
+                                folder: folder(for: game.system))
+        // Send the picture you picked, or a scraped one if the game has none.
+        let key = ArtChoices.key(game.system, game.path)
+        addition.art = ArtChoices.picked(library, key) ?? (addition.image == nil ? ArtChoices.candidates(library, key).first : nil)
+        queue([addition])
     }
 
     var canAdd: Bool { connected && loadedLayout != .gamestick }
@@ -414,6 +418,39 @@ final class Model: ObservableObject {
             self.refreshLibrary()
             self.note((stop.stop ? "Stopped. " : "") + "Found \(r.pictures) pictures and details for \(r.details) games. \(r.notFound) had no match." +
                       (r.failed > 0 ? " \(r.failed) pictures didn't download or save." : ""))
+        }
+    }
+
+    /// Where a game's scraped pictures and your pick are filed.
+    func artKey(_ game: Game) -> String {
+        ArtChoices.key(game.system, Artwork.index(gamesFolder)[Vault.key(consoleKey, game.path)] ?? game.path)
+    }
+
+    func originalArt(_ game: Game) -> URL? {
+        var places: [URL] = []
+        if let own = Artwork.index(gamesFolder)[Vault.key(consoleKey, game.path)] {
+            places.append(gamesFolder.appendingPathComponent(Vault.artwork(system: game.system, path: own)))
+        }
+        if let card = cardRoot { places.append(card.appendingPathComponent(Vault.artwork(game))) }
+        places.append(gamesFolder.appendingPathComponent(Vault.artwork(game)))
+        return places.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    func pickArt(_ game: Game, _ file: URL?) {
+        do { try ArtChoices.pick(library, artKey(game), file) }
+        catch { note("Couldn't save that: \(error.localizedDescription)") }
+        artVersion += 1
+    }
+
+    func scrape(_ list: [Game], mine: Bool, boxes: Int, screens: Bool) {
+        let lib = library, stop = stopFlag, key = mine ? "library" : consoleKey
+        job("Scraping artwork for \(list.count) games…") {
+            let r = try await Scraper.collect(list, console: key, library: lib, boxes: boxes, screens: screens,
+                                              progress: self.report, stop: { stop.stop })
+            self.artVersion += 1
+            self.refreshLibrary()
+            self.note((stop.stop ? "Stopped. " : "") + "\(r.pictures) new pictures to choose from. \(r.notFound) games had no match." +
+                      (r.failed > 0 ? " \(r.failed) didn't download; run it again to retry." : ""))
         }
     }
 
@@ -788,13 +825,16 @@ final class Model: ObservableObject {
         guard let adb = ADB.find() else { note("Install adb first."); return }
         guard let apk = Bundle.main.url(forResource: "companion", withExtension: "apk") else { note("This copy of JoolzArcade has no companion app inside."); return }
         let token = pairingToken
+        // The console keeps contacting these, so the Mac can always find it.
+        let mac = Host.current().addresses.filter { $0.hasPrefix("192.168.") || $0.hasPrefix("10.") || $0.hasPrefix("172.") }.joined(separator: ",")
         job("Installing the companion on the console…") {
             try await Self.background {
                 let serial = try adb.console()
                 _ = try? adb.run(["-s", serial, "uninstall", "za.co.joolay.companion"])
                 let reply = try adb.run(["-s", serial, "install", apk.path])
                 guard reply.contains("Success") else { throw ArcadeError("The console wouldn't install it: \(reply)") }
-                _ = try adb.run(["-s", serial, "shell", "am", "start", "-n", "za.co.joolay.companion/.MainActivity", "-e", "token", token])
+                _ = try adb.run(["-s", serial, "shell", "am", "start", "-n", "za.co.joolay.companion/.MainActivity", "-e", "token", token,
+                                 "-e", "mac", mac.isEmpty ? "none" : mac])
             }
             self.note("Companion installed and started. The console's screen says whether the card can be written over Wi-Fi.")
         }

@@ -293,6 +293,20 @@ enum SelfTest {
                 precondition(!Flags.nonEnglish(game(n)), "should be English: \(n)")
             }
             precondition(Flags.nonEnglish(game("Love Angel", "爱天使(日版)")), "Japanese release file missed")
+            let releases = Scraper.group(["Contra (USA)", "Contra (Japan)", "Contra (Europe)", "Other (USA)"])
+            precondition(Scraper.variants(["Contra (J)"], in: releases, limit: 2) == ["Contra (Japan)", "Contra (USA)"], "variants")
+            let artLib = FileManager.default.temporaryDirectory.appendingPathComponent("ja-art-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: artLib) }
+            let artKey = ArtChoices.key("nes", "roms/nes/Contra (USA).zip")
+            try FileManager.default.createDirectory(at: ArtChoices.folder(artLib, artKey), withIntermediateDirectories: true)
+            for n in ["8 Title screen.png", "1 Contra (USA).png"] { try Data("x".utf8).write(to: ArtChoices.folder(artLib, artKey).appendingPathComponent(n)) }
+            let shots = ArtChoices.candidates(artLib, artKey)
+            precondition(shots.map(ArtChoices.label) == ["Contra (USA)", "Title screen"], "candidate order")
+            try ArtChoices.pick(artLib, artKey, shots[1])
+            precondition(ArtChoices.picked(artLib, artKey)?.lastPathComponent == "8 Title screen.png", "pick")
+            try ArtChoices.pick(artLib, artKey, nil)
+            precondition(ArtChoices.picked(artLib, artKey) == nil, "back to original")
+            precondition(ArtChoices.scraped(artLib) == [artKey], "scraped list")
             print("SELFTEST OK")
             exit(0)
         } catch {
