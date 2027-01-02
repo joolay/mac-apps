@@ -27,9 +27,11 @@ public class CompanionService extends Service {
     }
 
     static Server server(final Context c) {
-        return new Server(CARD, new Server.Token() {
+        Server server = new Server(CARD, new Server.Token() {
             public String get() { return c.getSharedPreferences("pairing", MODE_PRIVATE).getString("token", ""); }
         }, new File(c.getFilesDir(), "crash.txt"), version(c));
+        server.views = new File[] { CARD, new File("/mnt/media_rw/sdcard1") };
+        return server;
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
