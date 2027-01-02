@@ -30,3 +30,4 @@ Next: play games on the Mac with RetroArch, then the y3506 R36S clone and the Ga
 - 0.10.0: Scrape all, with a choice of artwork per game (originals kept); the companion contacts the Mac so Wi-Fi connects.
 - 0.11.0: Reload the console menu over Wi-Fi, or from a button in the companion app on the console.
 - 0.12.0: Install a changed launcher that opens JoolzArcade, with automatic and manual restore of the original.
+- 0.13.0: Update to vamanOS (the open-source R36S PS202 firmware by Nayam Amarshe), only offered when the console reports the exact supported model/build. Downloads and assembles the official installer, runs its own doctor/install/verify steps, and always shows its live confirmation code for you to approve or cancel before anything is written. A separate button restores the original boot area (undoes root only; EmulationStation and the rest stay on the card).

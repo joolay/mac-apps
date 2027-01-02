@@ -833,6 +833,79 @@ final class Model: ObservableObject {
         }
     }
 
+    // MARK: vamanOS (official firmware, by Nayam Amarshe, for a compatible R36S PS202 only)
+
+    /// The installer's own confirmation prompt, waiting for a tap in the sheet. nil when nothing is pending.
+    @Published var vamanConfirm: String?
+    private var activeVamanGate: ConfirmGate?
+    var vamanInstalled: Bool { VamanOS.installed(tag, in: library) }
+
+    func confirmVaman() { activeVamanGate?.send(true) }
+    func cancelVaman() { activeVamanGate?.send(false) }
+
+    /// Called from the background thread the installer runs on; hops to the main actor to show the
+    /// prompt, then blocks that background thread until the person taps Confirm or Cancel.
+    nonisolated private func vamanPrompt(_ token: String, gate: ConfirmGate) -> Bool {
+        Task { @MainActor in self.vamanConfirm = token }
+        let approved = gate.wait()
+        Task { @MainActor in self.vamanConfirm = nil }
+        return approved
+    }
+
+    func updateToVamanOS() {
+        guard let adb = ADB.find() else { note("Install adb first."); return }
+        let tag = tag, lib = library, stop = stopFlag
+        job("Checking this console works with vamanOS…") {
+            let serial = try await Self.background { try adb.console() }
+            let check = try await Self.background { VamanOS.compatible(adb, serial) }
+            guard check.ok else {
+                self.note("vamanOS only supports the R36S PS202, build PS202_00001. This console reports \(check.model) / \(check.build), so nothing was changed.")
+                return
+            }
+            guard let python = VamanOS.python() else { self.note("Python 3 isn't installed on this Mac. Install it from python.org, then try again."); return }
+            try await VamanOS.setUp(say: self.say)
+            self.say("Reading the console (read-only, nothing is changed yet)…")
+            _ = try await Self.background {
+                try VamanOS.run(["doctor"], adb: adb.path, serial: serial, python: python, onPrompt: { _ in false }, say: self.say, stop: { stop.stop })
+            }
+            self.say("Ready. Confirm in the dialog to start; keep the cable in and the Mac awake. The console reboots once and this can take a long while…")
+            let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Installing vamanOS")
+            defer { ProcessInfo.processInfo.endActivity(awake) }
+            let gate = ConfirmGate(); self.activeVamanGate = gate
+            _ = try await Self.background {
+                try VamanOS.run(["install", "--boot-mode", "auto"], adb: adb.path, serial: serial, python: python,
+                                onPrompt: { self.vamanPrompt($0, gate: gate) }, say: self.say, stop: { stop.stop })
+            }
+            self.activeVamanGate = nil
+            self.say("Checking the finished install…")
+            _ = try? await Self.background {
+                try VamanOS.run(["verify"], adb: adb.path, serial: serial, python: python, onPrompt: { _ in false }, say: self.say, stop: { stop.stop })
+            }
+            VamanOS.markInstalled(tag, in: lib)
+            self.note("vamanOS is installed. The console now starts into EmulationStation.")
+        }
+    }
+
+    /// Undoes only the boot-area/root change vamanOS made. EmulationStation, RetroArch and the other
+    /// files it added stay on the card; there is no single command that removes those too.
+    func restoreVamanBoot() {
+        guard let adb = ADB.find() else { note("Install adb first."); return }
+        let tag = tag, lib = library, stop = stopFlag
+        job("Restoring the original boot area…") {
+            let serial = try await Self.background { try adb.console() }
+            guard let python = VamanOS.python() else { self.note("Python 3 isn't installed on this Mac. Install it from python.org, then try again."); return }
+            try await VamanOS.setUp(say: self.say)
+            let gate = ConfirmGate(); self.activeVamanGate = gate
+            _ = try await Self.background {
+                try VamanOS.run(["restore-boot"], adb: adb.path, serial: serial, python: python,
+                                onPrompt: { self.vamanPrompt($0, gate: gate) }, say: self.say, stop: { stop.stop })
+            }
+            self.activeVamanGate = nil
+            VamanOS.clearInstalled(tag, in: lib)
+            self.note("The original boot area is back and root is removed. EmulationStation and the other files are still on the card; put your own launcher back if you want it.")
+        }
+    }
+
     func enableWifi() {
         guard let adb = ADB.find() else { note("Install adb first."); return }
         job("Switching on Wi-Fi control…") {
