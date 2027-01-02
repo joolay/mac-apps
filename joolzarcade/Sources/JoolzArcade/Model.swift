@@ -345,6 +345,19 @@ final class Model: ObservableObject {
 
     // MARK: Backups
 
+    var failedAttempts: [URL] { busy ? [] : Vault.failedBackups(in: library) }
+
+    /// Moves backups to the Trash, so a wrong click can be undone.
+    func trash(_ urls: [URL]) {
+        guard !busy else { return }
+        var moved = 0
+        for url in urls {
+            do { try FileManager.default.trashItem(at: url, resultingItemURL: nil); moved += 1 }
+            catch { note("\(url.lastPathComponent) couldn't go to the Trash: \(error.localizedDescription) Use Show in Finder to delete it."); return }
+        }
+        note(moved == 1 ? "Backup moved to the Trash." : "\(moved) failed attempts moved to the Trash.")
+    }
+
     var backups: [URL] {
         let folder = library.appendingPathComponent("Backups")
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []

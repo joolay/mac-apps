@@ -59,6 +59,16 @@ enum Vault {
         try fm.moveItem(at: partial, to: folder)
     }
 
+    /// Backups that were stopped or hit an error: half-made card and console copies, and firmware copies never checked.
+    static func failedBackups(in library: URL) -> [URL] {
+        func inside(_ name: String) -> [URL] {
+            let folder = library.appendingPathComponent(name)
+            return (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        }
+        let halfMade = (inside("Card backups") + inside("Console backups")).filter { $0.pathExtension == "unfinished" }
+        return halfMade + inside("Firmware backups").filter { !Firmware.complete($0) }
+    }
+
     /// Puts back every file from a full backup that is missing or different on the card. Never deletes anything.
     static func putBack(_ backup: URL, to card: URL, progress: Progress) throws -> Int {
         let list = try files(in: backup)

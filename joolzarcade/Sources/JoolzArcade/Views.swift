@@ -214,6 +214,12 @@ struct BackupsView: View {
     @State private var chosenConsole: URL?
     @State private var chosenFirmware: URL?
     @State private var confirmFirmware = false
+    @State private var doomed: [URL] = []
+
+    private func delete(_ url: URL) -> some View {
+        Button { doomed = [url] } label: { Image(systemName: "trash") }
+            .help("Delete this backup").disabled(model.busy)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -223,6 +229,8 @@ struct BackupsView: View {
                 Button("Back up console") { model.backUpConsole() }.disabled(!model.adbReady)
                 Button("Back up firmware…") { confirmFirmware = true }
                 Button("Show in Finder") { NSWorkspace.shared.open(model.library) }
+                Button("Clear failed attempts (\(model.failedAttempts.count))") { doomed = model.failedAttempts }
+                    .disabled(model.failedAttempts.isEmpty)
             }
             .disabled(model.busy)
             if !model.connected { Text("Open the card or console on the Console page to back up or restore.").foregroundStyle(.orange) }
@@ -235,6 +243,7 @@ struct BackupsView: View {
                             if !Firmware.complete(url) { Text("not finished").foregroundStyle(.orange) }
                             Spacer()
                             Button("Restore firmware…") { chosenFirmware = url }.disabled(!Firmware.complete(url) || model.busy)
+                            delete(url)
                         }
                     }
                     Button("Copy firmware log") { model.copyFirmwareLog() }.disabled(model.firmwareBackups.isEmpty)
@@ -246,6 +255,7 @@ struct BackupsView: View {
                             Text(url.deletingPathExtension().lastPathComponent)
                             Spacer()
                             Button("Restore…") { chosen = url }.disabled(!model.connected || model.busy)
+                            delete(url)
                         }
                     }
                 }
@@ -256,6 +266,7 @@ struct BackupsView: View {
                             Text(url.lastPathComponent)
                             Spacer()
                             Button("Copy back…") { chosenConsole = url }.disabled(!model.adbReady || model.busy)
+                            delete(url)
                         }
                     }
                 }
@@ -273,12 +284,19 @@ struct BackupsView: View {
                             Text(url.lastPathComponent)
                             Spacer()
                             Button("Put back…") { chosenCard = url }.disabled(!model.isCard || model.busy)
+                            delete(url)
                         }
                     }
                 }
             }
         }
         .padding()
+        .confirmationDialog(doomed.count == 1 ? "Delete this backup?" : "Delete \(doomed.count) failed attempts?",
+                            isPresented: Binding(get: { !doomed.isEmpty }, set: { if !$0 { doomed = [] } })) {
+            Button("Move to Trash", role: .destructive) { model.trash(doomed) }
+        } message: {
+            Text("\(doomed.map(\.lastPathComponent).joined(separator: ", "))\n\nYou can get it back from the Trash. The disk space is freed when you empty the Trash.")
+        }
         .confirmationDialog("Back up the console's firmware?", isPresented: $confirmFirmware) {
             Button("Start") { model.backUpFirmware() }
         } message: {

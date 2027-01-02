@@ -21,3 +21,4 @@ Next: play games on the Mac with RetroArch, then the y3506 R36S clone and the Ga
 - Backups page: firmware backup and restore of the console's internal memory, using mtkclient (downloaded on first use with its own copy of Python).
 - Companion app: signed with the public AOSP platform key so Android 4.4 lets it write to the SD card. Untested on the console until installed.
 - 0.7.1: firmware backup copies the whole memory directly (no partition list, which broke on MT6572) and avoids the tool's fast USB reads.
+- 0.7.2: delete any backup, or clear all failed attempts, on the Backups page (moved to the Trash).
