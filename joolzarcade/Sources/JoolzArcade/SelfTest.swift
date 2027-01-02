@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Run by the build: edits a made-up catalogue and card, and fails the build if the result is wrong.
@@ -11,16 +12,29 @@ enum SelfTest {
     /// A made-up card with artwork, for opening the Games screen during the build.
     static func demoCard() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ja-demo-\(UUID().uuidString)")
-        let images = dir.appendingPathComponent("roms/nes/images")
-        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
-        let d = try Database(dir.appendingPathComponent("gameconsole.db"), create: true)
-        try schema(d)
-        let pixel = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpKIQAAAABJRU5ErkJggg==")!
-        for i in 1...60 {
-            try d.run("INSERT INTO game_data_bean (game_details_path, game_play_time, video_id, timer, en_US, zh_CN, game_type_id, game_type_name) VALUES (?,0,0,'nes',?,'x',11,'nes')", ["roms/nes/g\(i).nes", "Game \(i)"])
-            try pixel.write(to: images.appendingPathComponent("g\(i).png"))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let db = try Database(dir.appendingPathComponent("gameconsole.db"), create: true)
+        try schema(db)
+        let systems = [("nes", 11), ("snes", 17), ("gba", 7)]
+        let titles = ["Star Kart Racing", "Puzzle Garden", "Super Soccer", "Dragon Fighter", "Sky Quest"]
+        for i in 0..<60 {
+            let (system, type) = systems[i % 3]
+            let images = dir.appendingPathComponent("roms/\(system)/images")
+            try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+            try db.run("INSERT INTO game_data_bean (game_details_path, game_play_time, video_id, timer, en_US, zh_CN, game_type_id, game_type_name) VALUES (?,0,0,?,?,'',?,?)",
+                       ["roms/\(system)/g\(i).bin", system, "\(titles[i % 5]) \(i / 5 + 1)", type, system])
+            if i % 4 != 3 { try picture(hue: Double(i) / 60).write(to: images.appendingPathComponent("g\(i).png")) }
         }
         return dir
+    }
+
+    private static func picture(hue: Double) -> Data {
+        let image = NSImage(size: NSSize(width: 160, height: 120), flipped: false) { rect in
+            NSColor(hue: hue, saturation: 0.7, brightness: 0.8, alpha: 1).setFill(); rect.fill()
+            NSColor.white.withAlphaComponent(0.8).setFill(); NSBezierPath(ovalIn: rect.insetBy(dx: 50, dy: 30)).fill()
+            return true
+        }
+        return NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
     }
 
     /// Talks to the companion's server running on the build machine: port, pairing code, folder it serves.
@@ -56,6 +70,31 @@ enum SelfTest {
             print("error: wifi test: \(error.localizedDescription)")
             exit(1)
         }
+    }
+
+    /// Sets the firmware tool up for real and checks the backup and restore bookkeeping. No console needed.
+    static func firmware() -> Never {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            do {
+                try await Firmware.setUp(say: { print($0) })
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ja fw \(UUID().uuidString)")
+                try FileManager.default.createDirectory(at: folder.appendingPathComponent("partitions"), withIntermediateDirectories: true)
+                _ = try Firmware.run(["multi", "--help"], in: folder, progress: { _ in }, say: { _ in }, stop: { false })
+                try Data(count: 4096).write(to: folder.appendingPathComponent("flash.bin"))
+                try Data(count: 100).write(to: folder.appendingPathComponent("partitions/android.bin"))
+                try Data(count: 10).write(to: folder.appendingPathComponent("partitions/preloader.bin"))
+                if (try? Firmware.check(folder, log: "with flash size 0x2000")) != nil { throw ArcadeError("a short backup passed") }
+                try Firmware.check(folder, log: "Dumping sector 0/addr 0x0 with flash size 0x1000 as flash.bin.")
+                let args = try Firmware.restoreArguments(folder)
+                if args != ["w", "android", "partitions/android.bin"] { throw ArcadeError("restore would write \(args)") }
+                try Data(count: 99).write(to: folder.appendingPathComponent("partitions/android.bin"))
+                if (try? Firmware.restoreArguments(folder)) != nil { throw ArcadeError("a changed backup would be restored") }
+                if Firmware.percent("Progress: |##| 12.5% Read 45.0% x") != 0.45 { throw ArcadeError("progress") }
+                print("FIRMWARE OK"); exit(0)
+            } catch { print("error: \(error.localizedDescription)"); exit(1) }
+        }
+        done.wait(); exit(1)
     }
 
     static func run() -> Never {

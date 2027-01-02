@@ -14,7 +14,12 @@ javac -source 8 -target 8 -bootclasspath "$JAR" -d out/classes src/za/co/joolay/
   --version-code "$CODE" --version-name "$VERSION" -o out/unsigned.apk
 (cd out && zip -q unsigned.apk classes.dex)
 "$BT/zipalign" -f 4 out/unsigned.apk out/aligned.apk
-# A throwaway signing key: the Mac removes the old companion before installing a new one.
-keytool -genkeypair -keystore out/key.jks -storepass joolzarcade -keypass joolzarcade -alias k -keyalg RSA -keysize 2048 -validity 10000 -dname CN=JoolzArcade >/dev/null 2>&1
-"$BT/apksigner" sign --ks out/key.jks --ks-pass pass:joolzarcade --min-sdk-version 19 --out companion.apk out/aligned.apk
+# The console's firmware trusts the public Android (AOSP) platform test key, the same one its menu app is
+# signed with. It is needed to be allowed to write to the SD card. It is fetched here, not kept in this repo.
+AOSP=https://android.googlesource.com/platform/build/+/refs/heads/main/target/product/security
+curl -fsSL "$AOSP/platform.pk8?format=TEXT" | base64 --decode > out/platform.pk8
+curl -fsSL "$AOSP/platform.x509.pem?format=TEXT" | base64 --decode > out/platform.x509.pem
+"$BT/apksigner" sign --key out/platform.pk8 --cert out/platform.x509.pem --min-sdk-version 19 --out companion.apk out/aligned.apk
+# The key must be the one the console trusts.
+"$BT/apksigner" verify --min-sdk-version 19 --print-certs companion.apk | grep -qi "SHA-1 digest: 27196e386b875e76adf700e7ea84e4c6eee33dfa"
 echo "Built: companion.apk $VERSION"

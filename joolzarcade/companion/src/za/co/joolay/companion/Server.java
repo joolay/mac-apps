@@ -23,6 +23,14 @@ public class Server {
         this.root = root; this.token = token; this.crashFile = crashFile; this.version = version;
     }
 
+    /** Other paths to the same card. The first that can be written is used; Android 4.4 has two views of it. */
+    public File[] views;
+
+    public File root() {
+        if (views != null) for (File f : views) if (new File(f, "gameconsole.db").canWrite()) return f;
+        return root;
+    }
+
     public void serve(ServerSocket server) throws IOException {
         while (!server.isClosed()) {
             final Socket s = server.accept();
@@ -36,7 +44,7 @@ public class Server {
     }
 
     public boolean writable() {
-        File probe = new File(root, ".joolzarcade-test");
+        File probe = new File(root(), ".joolzarcade-test");
         try {
             new FileOutputStream(probe).close();
             return probe.delete();
@@ -78,7 +86,7 @@ public class Server {
     private File file(String rel) throws IOException {
         if (rel.startsWith("/")) throw new IOException("bad path");
         for (String part : rel.split("/")) if (part.equals("..")) throw new IOException("bad path");
-        return new File(root, rel);
+        return new File(root(), rel);
     }
 
     private static void reply(OutputStream out, byte[] body) throws IOException {
