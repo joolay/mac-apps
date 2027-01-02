@@ -44,8 +44,6 @@ enum Shelves {
             let list = games.filter { Flags.kind($0, fine: fine) == kind }
             if !list.isEmpty { out.append(shelf(kind.rawValue, list)) }
         }
-        let foreign = games.filter { Flags.nonEnglish($0) }
-        if !foreign.isEmpty { out.append(shelf("Non-English", foreign)) }
         let mine = games.filter { inLibrary.contains($0.path) }
         if !mine.isEmpty { out.append(shelf("In your library", mine)) }
         for (title, words) in themes {
@@ -60,6 +58,9 @@ enum Shelves {
         for (genre, list) in genres.sorted(by: { $0.value.count > $1.value.count }).prefix(8) where list.count >= 4 {
             out.append(shelf("Genre: \(genre)", list))
         }
+        // Last, so the banner and the top rows aren't foreign releases.
+        let foreign = games.filter { Flags.nonEnglish($0) }
+        if !foreign.isEmpty { out.append(shelf("Non-English", foreign)) }
         return out
     }
 }
@@ -271,7 +272,7 @@ struct LibraryView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 22) {
                         let rows = shelves.filter { Flags.Kind(rawValue: $0.title) == nil }
-                        if let hero = rows.flatMap(\.featured).first(where: { art.contains($0.id) && Flags.kind($0, fine: model.fine) == nil }) {
+                        if let hero = rows.flatMap(\.featured).first(where: { art.contains($0.id) && Flags.kind($0, fine: model.fine) == nil && !Flags.nonEnglish($0) }) {
                             banner(hero, stamp: stamp)
                         }
                         ForEach(rows) { row($0, stamp: stamp) }
