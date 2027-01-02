@@ -863,7 +863,7 @@ final class Model: ObservableObject {
                 return
             }
             guard let python = VamanOS.python() else { self.note("Python 3 isn't installed on this Mac. Install it from python.org, then try again."); return }
-            try await VamanOS.setUp(say: self.say)
+            try await VamanOS.setUp(adb: adb.path, say: self.say)
             self.say("Reading the console (read-only, nothing is changed yet)…")
             _ = try await Self.background {
                 try VamanOS.run(["doctor"], adb: adb.path, serial: serial, python: python, onPrompt: { _ in false }, say: self.say, stop: { stop.stop })
@@ -894,7 +894,7 @@ final class Model: ObservableObject {
         job("Restoring the original boot area…") {
             let serial = try await Self.background { try adb.console() }
             guard let python = VamanOS.python() else { self.note("Python 3 isn't installed on this Mac. Install it from python.org, then try again."); return }
-            try await VamanOS.setUp(say: self.say)
+            try await VamanOS.setUp(adb: adb.path, say: self.say)
             let gate = ConfirmGate(); self.activeVamanGate = gate
             _ = try await Self.background {
                 try VamanOS.run(["restore-boot"], adb: adb.path, serial: serial, python: python,

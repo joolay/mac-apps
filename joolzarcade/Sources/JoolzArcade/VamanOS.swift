@@ -44,7 +44,7 @@ enum VamanOS {
 
     /// Downloads the newest tagged source, then has the installer's own `assemble` step build the
     /// self-contained bundle it expects to run from (it only copies already-local files; no network).
-    static func setUp(say: @escaping (String) -> Void) async throws {
+    static func setUp(adb: String, say: @escaping (String) -> Void) async throws {
         if FileManager.default.fileExists(atPath: readyMarker.path) { return }
         say("Downloading vamanOS (by Nayam Amarshe)…")
         struct Release: Decodable { let tag_name: String }
@@ -69,7 +69,10 @@ enum VamanOS {
 
         say("Putting vamanOS together (this only touches the downloaded copy)…")
         let assembled = checkout.appendingPathComponent("vamanOS-bundle.zip")
-        let r = try shell(python, [inner.appendingPathComponent("vamanos_installer.py").path, "assemble", "--output", assembled.path])
+        // The installer looks for a device even to assemble (so its confirmation token can
+        // include the serial later); point it at our own adb so it doesn't fail looking for a
+        // bare "adb" on PATH.
+        let r = try shell(python, [inner.appendingPathComponent("vamanos_installer.py").path, "--adb", adb, "assemble", "--output", assembled.path])
         guard r.code == 0, fm.fileExists(atPath: assembled.path) else { throw ArcadeError("vamanOS couldn't be put together: \(r.out.suffix(600))") }
 
         try? fm.removeItem(at: bundle)
