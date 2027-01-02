@@ -31,6 +31,8 @@ final class Model: ObservableObject {
     @Published var consoles: [ConsoleProfile] = []
     @Published var selected: String? { didSet { UserDefaults.standard.set(selected ?? "", forKey: "console") } }
     @Published var libraryGames: [Game] = []
+    /// Flagged games you've checked and want left alone, by file name.
+    @Published var fine: Set<String> = []
     @Published var listView = false { didSet { saveCardSettings() } }
     @Published var removeFiles = false { didSet { saveCardSettings() } }
     @Published var showConsolePage = false
@@ -415,7 +417,30 @@ final class Model: ObservableObject {
         }
     }
 
+    func markFine(_ list: [Game]) {
+        fine.formUnion(list.map(Flags.key))
+        do {
+            try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+            try JSONEncoder().encode(fine.sorted()).write(to: library.appendingPathComponent("flags-ok.json"), options: .atomic)
+        } catch { note("Couldn't save that: \(error.localizedDescription)") }
+    }
+
+    /// Takes games out of the library, into the Trash. Cards aren't touched.
+    func trashFromLibrary(_ list: [Game]) {
+        guard !busy else { return }
+        var moved = 0
+        for game in list {
+            do { try FileManager.default.trashItem(at: gamesFolder.appendingPathComponent(game.path), resultingItemURL: nil); moved += 1 }
+            catch { note("\(game.name) couldn't go to the Trash: \(error.localizedDescription)"); break }
+        }
+        if moved > 0 { note("\(moved) games moved from your library to the Trash.") }
+        artVersion += 1
+        refreshLibrary()
+    }
+
     func refreshLibrary() {
+        let ok = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: library.appendingPathComponent("flags-ok.json")))) ?? []
+        if Set(ok) != fine { fine = Set(ok) }
         details = Scraper.loadDetails(library)
         let folder = gamesFolder, list = games, key = consoleKey
         Task {

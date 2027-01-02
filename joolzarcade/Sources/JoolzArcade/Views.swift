@@ -153,11 +153,13 @@ struct GameListView: View {
     @EnvironmentObject var model: Model
     @State private var search = ""
     @State private var system = "All"
+    @State private var only = "All"
     @State private var selection: Set<Int> = []
 
     private var shown: [Game] {
         model.games.filter {
             (system == "All" || $0.system == system) &&
+            (only == "All" || (only == "Non-English" ? Flags.nonEnglish($0) : Flags.kind($0, fine: model.fine)?.rawValue == only)) &&
             (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.chinese.contains(search) || $0.path.localizedCaseInsensitiveContains(search))
         }
     }
@@ -172,6 +174,12 @@ struct GameListView: View {
                     ForEach(model.systems, id: \.self) { Text($0).tag($0) }
                 }
                 .frame(width: 200)
+                Picker("Show", selection: $only) {
+                    Text("All").tag("All")
+                    Text("Non-English").tag("Non-English")
+                    ForEach(Flags.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                }
+                .frame(width: 240)
                 TextField("Search", text: $search)
                 Text("\(rows.count) games")
             }
@@ -183,7 +191,7 @@ struct GameListView: View {
                 TableColumn("In library") { g in Text(model.inLibrary.contains(g.path) ? "✓" : "") }.width(70)
                 TableColumn("Name", value: \.name)
                 TableColumn("System", value: \.system).width(100)
-                TableColumn("Chinese name", value: \.chinese)
+                TableColumn("Flag") { g in Text(Flags.kind(g, fine: model.fine)?.rawValue ?? "").foregroundStyle(.orange) }.width(150)
                 TableColumn("File", value: \.path)
             }
             PreviewPanel(game: selection.first.flatMap { id in model.games.first { $0.id == id } })
@@ -202,6 +210,7 @@ struct GameListView: View {
             HStack {
                 Button("Mark for removal") { model.removals.formUnion(selection) }.disabled(selection.isEmpty)
                 Button("Keep") { model.removals.subtract(selection) }.disabled(selection.isEmpty)
+                Button("Remove flag") { model.markFine(model.games.filter { selection.contains($0.id) }) }.disabled(selection.isEmpty)
                 Spacer()
                 Button("Copy selected to library") { model.copyToLibrary(selection) }.disabled(selection.isEmpty)
                 Button("Copy all to library") { model.copyToLibrary(nil) }

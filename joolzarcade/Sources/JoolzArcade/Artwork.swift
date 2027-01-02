@@ -83,8 +83,7 @@ struct PreviewPanel: View {
             if let game {
                 Thumbnail(model: model, refresh: model.artStamp, game: game, size: 240, fetch: true)
                 Text(game.name).font(.headline).multilineTextAlignment(.center)
-                Text(game.chinese).foregroundStyle(.secondary)
-                Text(game.system)
+                                Text(game.system)
                 if let d = model.details[Vault.key(model.consoleKey, game.path)] {
                     VStack(spacing: 2) {
                         Text([d.year, d.developer, d.genre].compactMap { $0 }.joined(separator: " · "))
