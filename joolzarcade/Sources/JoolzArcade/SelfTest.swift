@@ -269,7 +269,8 @@ enum SelfTest {
             let edited = dir.appendingPathComponent("edited.db")
             try fm.copyItem(at: gs.appendingPathComponent("game/games.db"), to: edited)
             try Cards.removeFromStick(edited, ids: [1])
-            precondition(try Cards.list(edited, .gamestick).map(\.name) == ["Game 2"], "stick removal")
+            let kept = try Cards.list(edited, .gamestick).map(\.name)
+            precondition(kept == ["Game 2"], "stick removal")
 
             let settings = CardSettings(console: ConsoleProfile.builtIn[1], listView: true, removeFiles: true)
             try settings.write(er)
