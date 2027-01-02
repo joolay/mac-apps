@@ -23,7 +23,7 @@ enum Layout: String, Codable, Sendable {
 
     var features: [String] {
         switch self {
-        case .android: return ["Games are listed in the menu's own database (gameconsole.db).", "Add and remove games, then reload the menu over USB.",
+        case .android: return ["Games are listed in the menu's own database (gameconsole.db).", "Add and remove games, then reload the menu over Wi-Fi or USB.",
                                "Card, console and firmware backups, and the Wi-Fi companion."]
         case .easyroms: return ["Games are files in one folder per system; the console reads the folders when it starts.",
                                 "Add and remove games with the card in your Mac. Removed games are kept in your library.", "Whole card backup."]

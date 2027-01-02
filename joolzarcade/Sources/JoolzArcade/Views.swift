@@ -107,8 +107,8 @@ struct ConsoleView: View {
             Text("It starts with the console and is all you need to manage games over Wi-Fi. Installing and removing it need the cable.")
         }
         Section("3. Reload the console") {
-            Text("With the card in the console and the console connected, this makes its menu read the new list.")
-            Button("Reload menu on console") { confirmReload = true }.disabled(!model.adbReady)
+            Text("With the card in the console, this makes its menu read the new list, over Wi-Fi or the cable. The console's JoolzArcade app has the same button.")
+            Button("Reload menu on console") { confirmReload = true }.disabled(!model.adbReady && model.companion == nil)
             if model.needsReload { Text("Your changes are on the card but the menu hasn't reloaded yet.").foregroundStyle(.orange) }
         }
         if model.adbReady {
