@@ -17,6 +17,7 @@ public class CompanionService extends Service {
     static final File CARD = new File("/storage/sdcard1");
     static final int BEACON_PORT = 47850, SERVER_PORT = 47851;
     private boolean started;
+    static volatile boolean listening;
     private WifiManager.WifiLock lock;
 
     public IBinder onBind(Intent intent) { return null; }
@@ -57,12 +58,20 @@ public class CompanionService extends Service {
 
         new Thread() {
             public void run() {
-                try {
-                    ServerSocket s = new ServerSocket();
-                    s.setReuseAddress(true);
-                    s.bind(new InetSocketAddress(SERVER_PORT));
-                    server(CompanionService.this).serve(s);
-                } catch (Exception e) { android.util.Log.e("joolzarcade", "server", e); }
+                // If the server ever stops, start it again.
+                while (true) {
+                    ServerSocket s = null;
+                    try {
+                        s = new ServerSocket();
+                        s.setReuseAddress(true);
+                        s.bind(new InetSocketAddress(SERVER_PORT));
+                        listening = true;
+                        server(CompanionService.this).serve(s);
+                    } catch (Throwable e) { android.util.Log.e("joolzarcade", "server", e); }
+                    listening = false;
+                    try { if (s != null) s.close(); } catch (Exception ignored) { }
+                    try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
+                }
             }
         }.start();
         new Thread() {
