@@ -275,6 +275,24 @@ enum SelfTest {
             let settings = CardSettings(console: ConsoleProfile.builtIn[1], listView: true, removeFiles: true)
             try settings.write(er)
             precondition(CardSettings.read(er)?.console.id == "y3506" && CardSettings.read(er)?.listView == true, "card settings lost")
+            func game(_ name: String, _ file: String? = nil) -> Game {
+                Game(id: 1, system: "nes", name: name, chinese: "", path: "roms/nes/\(file ?? name).zip", typeID: 0, runner: "")
+            }
+            for n in ["Strip Fighter II (Japan)", "Custer's Revenge (USA)", "Beat 'Em & Eat 'Em (USA)", "AV Mahjong Club (Asia) (Unl)"] {
+                precondition(Flags.kind(game(n), fine: []) == .adult, "not flagged adult: \(n)")
+            }
+            for n in ["Mortal Kombat II (USA)", "Doom (USA)", "NARC(U)"] { precondition(Flags.kind(game(n), fine: []) == .violent, "not flagged violent: \(n)") }
+            for n in ["Indiana Jones and the Temple of Doom (USA)", "Booby.Kids(J)", "Spy vs Spy - Operation Boobytrap (U)", "Ernarc.No.Zaihou(J)", "Comic strip", "Lady Bug"] {
+                precondition(Flags.kind(game(n), fine: []) == nil, "wrongly flagged: \(n)")
+            }
+            precondition(Flags.kind(game("Doom (USA)"), fine: ["doom (usa).zip"]) == nil, "cleared flag still shown")
+            for n in ["Star.Luster(J)", "Sailor Moon (Japan)", "Bugs Bunny (U) (PT-BR)", "Aladdin [Chinese version]", "超级玛丽"] {
+                precondition(Flags.nonEnglish(game(n)), "should be non-English: \(n)")
+            }
+            for n in ["Mortal Kombat (USA)", "Doom (Japan) (En)", "Contra (Japan, USA)", "Lady Bug", "Love Angel (American Version)"] {
+                precondition(!Flags.nonEnglish(game(n)), "should be English: \(n)")
+            }
+            precondition(Flags.nonEnglish(game("Love Angel", "爱天使(日版)")), "Japanese release file missed")
             print("SELFTEST OK")
             exit(0)
         } catch {

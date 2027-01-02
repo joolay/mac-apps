@@ -31,13 +31,21 @@ enum Shelves {
     /// A fixed shuffle, so rows aren't just the titles that start with digits and don't move between visits.
     private static func mix(_ g: Game) -> UInt64 { UInt64(bitPattern: Int64(g.id)) &* 0x9E3779B97F4A7C15 }
 
-    static func build(games: [Game], inLibrary: Set<String>, details: [String: Details], console: String, art: Set<Int>) -> [Shelf] {
+    static func build(games: [Game], inLibrary: Set<String>, details: [String: Details], console: String, art: Set<Int>, fine: Set<String>) -> [Shelf] {
         func shelf(_ title: String, _ list: [Game]) -> Shelf {
-            let mixed = list.sorted { (art.contains($0.id) ? 0 : 1, mix($0)) < (art.contains($1.id) ? 0 : 1, mix($1)) }
+            // Games flagged as adult are only shown in their own category.
+            let shown = title == Flags.Kind.adult.rawValue ? list : list.filter { Flags.kind($0, fine: fine) != .adult }
+            let mixed = shown.sorted { (art.contains($0.id) ? 0 : 1, mix($0)) < (art.contains($1.id) ? 0 : 1, mix($1)) }
             return Shelf(title: title, games: list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
                          featured: Array(mixed.prefix(30)))
         }
         var out: [Shelf] = []
+        for kind in Flags.Kind.allCases {
+            let list = games.filter { Flags.kind($0, fine: fine) == kind }
+            if !list.isEmpty { out.append(shelf(kind.rawValue, list)) }
+        }
+        let foreign = games.filter { Flags.nonEnglish($0) }
+        if !foreign.isEmpty { out.append(shelf("Non-English", foreign)) }
         let mine = games.filter { inLibrary.contains($0.path) }
         if !mine.isEmpty { out.append(shelf("In your library", mine)) }
         for (title, words) in themes {
@@ -65,6 +73,7 @@ struct Cover: View {
     let width: CGFloat
     let height: CGFloat
     var fetch = false
+    var hidden = false    // don't show the picture
     @State private var image: NSImage?
 
     private var tint: Color {
@@ -91,8 +100,8 @@ struct Cover: View {
         .frame(width: width, height: height)
         .background(Color.black)
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .task(id: "\(game.id) \(game.path) \(refresh)") {
-            image = await model.artwork(game, size: Int(max(width, height) * 2), fetch: fetch)
+        .task(id: "\(game.id) \(game.path) \(refresh) \(hidden)") {
+            image = hidden ? nil : await model.artwork(game, size: Int(max(width, height) * 2), fetch: fetch)
         }
     }
 }
@@ -104,13 +113,15 @@ struct Card: View {
     let inLibrary: Bool
     let marked: Bool
     var mine = false    // showing the library, not a card
+    var flag: Flags.Kind?
     let open: () -> Void
     @State private var over = false
 
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 4) {
-                Cover(model: model, refresh: refresh, game: game, width: 150, height: 190)
+                Cover(model: model, refresh: refresh, game: game, width: 150, height: 190, hidden: flag == .adult)
+                    .overlay(alignment: .topLeading) { if flag != nil { badge("exclamationmark", .orange) } }
                     .overlay(alignment: .topTrailing) {
                         if marked { badge("trash.fill", .red) } else if inLibrary { badge("checkmark", .green) }
                     }
@@ -133,6 +144,8 @@ struct Card: View {
                 else { Button("Mark for removal") { model.removals.insert(game.id) } }
             }
             Button("Find artwork and details") { model.findDetails([game.id], writeCard: false, mine: mine) }
+            if flag != nil { Button("Not a problem: remove the flag") { model.markFine([game]) } }
+            if mine { Button("Move to Trash", role: .destructive) { model.trashFromLibrary([game]) } }
         }
     }
 
@@ -171,6 +184,7 @@ struct LibraryView: View {
     @State private var art: Set<Int> = []
     @State private var category: String?    // nil shows the shelves
     @State private var opened: Game?
+    @State private var binning: [Game] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -200,6 +214,13 @@ struct LibraryView: View {
         .background(Color(white: 0.06))
         .task(id: "\(model.source) \(games.count) \(model.artVersion)") { await findArt(); rebuild() }
         .onChange(of: model.inLibrary) { _ in rebuild() }
+        .onChange(of: model.fine) { _ in rebuild() }
+        .confirmationDialog("Move \(binning.count) games from your library to the Trash?",
+                            isPresented: Binding(get: { !binning.isEmpty }, set: { if !$0 { binning = [] } })) {
+            Button("Move to Trash", role: .destructive) { model.trashFromLibrary(binning) }
+        } message: {
+            Text("\(binning.prefix(12).map(\.name).joined(separator: "\n"))\(binning.count > 12 ? "\n…" : "")\n\nYou can get them back from the Trash.")
+        }
         .sheet(item: $opened) { g in GameSheet(model: model, game: g, mine: mine) { opened = nil } }
     }
 
@@ -214,7 +235,7 @@ struct LibraryView: View {
     }
 
     private func rebuild() {
-        shelves = Shelves.build(games: games, inLibrary: mine ? [] : model.inLibrary, details: model.details, console: console, art: art)
+        shelves = Shelves.build(games: games, inLibrary: mine ? [] : model.inLibrary, details: model.details, console: console, art: art, fine: model.fine)
     }
 
     /// Which games have a picture on the card or in the library, so rows can lead with those.
@@ -244,19 +265,35 @@ struct LibraryView: View {
             if !search.isEmpty {
                 grid(games.filter { $0.name.localizedCaseInsensitiveContains(search) || $0.chinese.contains(search) }, stamp: stamp)
             } else if let shelf = shelves.first(where: { $0.title == category }) {
+                if Flags.Kind(rawValue: shelf.title) != nil { review(shelf.games) }
                 grid(shelf.games, stamp: stamp)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 22) {
-                        if let hero = shelves.flatMap(\.featured).first(where: { art.contains($0.id) }) ?? shelves.first?.featured.first {
+                        let rows = shelves.filter { Flags.Kind(rawValue: $0.title) == nil }
+                        if let hero = rows.flatMap(\.featured).first(where: { art.contains($0.id) && Flags.kind($0, fine: model.fine) == nil }) {
                             banner(hero, stamp: stamp)
                         }
-                        ForEach(shelves) { row($0, stamp: stamp) }
+                        ForEach(rows) { row($0, stamp: stamp) }
                     }
                     .padding(.bottom, 20)
                 }
             }
         }
+    }
+
+    private func review(_ games: [Game]) -> some View {
+        HStack {
+            Text("Flagged from their names only. Check each one; right-click a game to remove its flag.").foregroundStyle(.orange)
+            Spacer()
+            if mine {
+                Button("Move all to Trash…", role: .destructive) { binning = games }
+            } else {
+                Button("Mark all \(games.count) for removal") { model.removals.formUnion(games.map(\.id)) }
+                    .help("Nothing is removed until you save on the Changes page")
+            }
+        }
+        .padding(.horizontal, 20).padding(.bottom, 4)
     }
 
     private var chips: some View {
@@ -300,7 +337,7 @@ struct LibraryView: View {
 
     private func card(_ g: Game, stamp: String) -> some View {
         Card(model: model, refresh: stamp, game: g, inLibrary: !mine && model.inLibrary.contains(g.path),
-             marked: !mine && model.removals.contains(g.id), mine: mine) { opened = g }
+             marked: !mine && model.removals.contains(g.id), mine: mine, flag: Flags.kind(g, fine: model.fine)) { opened = g }
     }
 
     private func row(_ shelf: Shelf, stamp: String) -> some View {
@@ -341,8 +378,15 @@ struct GameSheet: View {
     var body: some View {
         let d = model.details[Vault.key(mine ? "library" : model.consoleKey, game.path)]
         let marked = !mine && model.removals.contains(game.id)
+        let flag = Flags.kind(game, fine: model.fine)
         VStack(spacing: 12) {
-            Cover(model: model, refresh: model.artStamp, game: game, width: 380, height: 300, fetch: true)
+            Cover(model: model, refresh: model.artStamp, game: game, width: 380, height: 300, fetch: true, hidden: flag == .adult)
+            if let flag {
+                HStack {
+                    Label(flag.rawValue, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Button("Not a problem") { model.markFine([game]) }
+                }
+            }
             Text(game.name).font(.title2.weight(.bold)).multilineTextAlignment(.center)
             Text([Shelves.name(game.system), d?.year, d?.developer, d?.genre].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
             if !game.chinese.isEmpty && game.chinese != game.name { Text(game.chinese).foregroundStyle(.secondary) }
@@ -359,6 +403,7 @@ struct GameSheet: View {
                     }
                 }
                 Button("Find artwork and details") { model.findDetails([game.id], writeCard: false, mine: mine) }.disabled(model.busy)
+                if mine { Button("Move to Trash", role: .destructive) { model.trashFromLibrary([game]); close() } }
                 Spacer()
                 Button("Close", action: close).keyboardShortcut(.cancelAction)
             }
