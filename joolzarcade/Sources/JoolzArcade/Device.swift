@@ -46,6 +46,8 @@ struct CardStore: Store {
 struct ADB {
     static let menuApp = "com.xugame.gameconsoleMenu"
     static let menuActivity = "com.xugame.gameconsoleMenu/com.xugame.gameconsole.activity.CheckActivity"
+    /// vamanOS's EmulationStation, which replaces menuApp (debloated away) once it's installed.
+    static let esApp = "com.ps202.nayamamarshe.emulationstation"
     static let cardRoot = "/storage/sdcard1"
     let path: String
 
@@ -77,15 +79,20 @@ struct ADB {
         return r.out
     }
 
-    /// Serial of the connected console, or an explanation of what is wrong.
+    /// Serial of the connected console, or an explanation of what is wrong. Recognises either the
+    /// maker's stock menu or vamanOS's EmulationStation (which replaces it once installed).
     func console() throws -> String {
         let lines = try run(["devices"]).split(separator: "\n").map { $0.split(whereSeparator: \.isWhitespace).map(String.init) }
         for l in lines where l.count == 2 && l[1] == "device" {
             if try run(["-s", l[0], "shell", "pm", "path", Self.menuApp]).contains("package:") { return l[0] }
+            if try run(["-s", l[0], "shell", "pm", "path", Self.esApp]).contains("package:") { return l[0] }
         }
         if lines.contains(where: { $0.count == 2 && $0[1] == "unauthorized" }) { throw ArcadeError("Tap Allow on the console's screen, then try again.") }
         throw ArcadeError("No console found. Plug it in by USB with USB debugging on, or connect over Wi-Fi.")
     }
+
+    /// Whether the connected device is already running vamanOS (EmulationStation installed).
+    func isVamanOS(_ serial: String) -> Bool { (try? run(["-s", serial, "shell", "pm", "path", Self.esApp]))?.contains("package:") ?? false }
 }
 
 struct AdbStore: Store {

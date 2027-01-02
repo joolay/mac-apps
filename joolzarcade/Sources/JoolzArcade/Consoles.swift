@@ -2,14 +2,14 @@ import SwiftUI
 
 /// How a console keeps its games. Worked out from its card, never assumed.
 enum Layout: String, Codable, Sendable {
-    case android, easyroms, gamestick
+    case android, easyroms, gamestick, vamanos
 
     /// The game list file on the card, if this kind of console has one.
     var listFile: String? {
         switch self {
         case .android: return "gameconsole.db"
         case .gamestick: return "game/games.db"
-        case .easyroms: return nil
+        case .easyroms, .vamanos: return nil
         }
     }
 
@@ -18,6 +18,7 @@ enum Layout: String, Codable, Sendable {
         case .android: return "Android menu"
         case .easyroms: return "EASYROMS folders"
         case .gamestick: return "RetroArch stick"
+        case .vamanos: return "vamanOS (EmulationStation)"
         }
     }
 
@@ -29,6 +30,9 @@ enum Layout: String, Codable, Sendable {
                                 "Add and remove games with the card in your Mac. Removed games are kept in your library.", "Whole card backup."]
         case .gamestick: return ["Games are listed in game/games.db and run by RetroArch cores on the card.",
                                  "See, copy and remove games. Adding new games isn't supported yet.", "Game list and whole card backups."]
+        case .vamanos: return ["Games are files in roms/<system>; EmulationStation reads the folders when it starts.",
+                               "Add and remove games with the card in your Mac, or over Wi-Fi/USB with the console on.",
+                               "Saves, states and screenshots live under ps202/ and are left alone.", "Card, console and firmware backups, and the Wi-Fi companion."]
         }
     }
 
@@ -48,6 +52,9 @@ enum Layout: String, Codable, Sendable {
         func has(_ rel: String) -> Bool { fm.fileExists(atPath: root.appendingPathComponent(rel).path) }
         if has("gameconsole.db") { return .android }
         if has("game/games.db") { return .gamestick }
+        // vamanOS keeps its own folders at the card's root (ps202/, retroarch/) with the games nested
+        // one level under roms/, rather than the system folders sitting at the root themselves.
+        if has("ps202/cache") || has("retroarch/cores") || has("Android/data/com.ps202.nayamamarshe.emulationstation") { return .vamanos }
         let known = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter { systems[$0.lowercased()] != nil }
         if known.count >= 3 || (root.lastPathComponent.uppercased().hasPrefix("EASYROMS") && !known.isEmpty) { return .easyroms }
         return nil
@@ -112,13 +119,19 @@ struct ConsoleProfile: Codable, Identifiable, Hashable {
 
     static func load(_ library: URL) -> [ConsoleProfile] {
         let file = library.appendingPathComponent("consoles.json")
-        let added = (try? JSONDecoder().decode([ConsoleProfile].self, from: Data(contentsOf: file))) ?? []
-        return builtIn + added.filter { p in !builtIn.contains { $0.id == p.id } }
+        let saved = (try? JSONDecoder().decode([ConsoleProfile].self, from: Data(contentsOf: file))) ?? []
+        // A saved entry for a built-in device's id overrides it (e.g. its layout changed to vamanos);
+        // anything else saved is a custom added device.
+        let byId = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let merged = builtIn.map { byId[$0.id] ?? $0 }
+        let custom = saved.filter { s in !builtIn.contains { $0.id == s.id } }
+        return merged + custom
     }
 
     static func save(_ list: [ConsoleProfile], _ library: URL) throws {
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
-        try JSONEncoder().encode(list.filter { p in !builtIn.contains { $0.id == p.id } })
+        // Only keep entries that differ from the hardcoded built-in defaults, or aren't built-in at all.
+        try JSONEncoder().encode(list.filter { !builtIn.contains($0) })
             .write(to: library.appendingPathComponent("consoles.json"), options: .atomic)
     }
 }
@@ -375,8 +388,9 @@ struct AddDeviceView: View {
         checking = true; problem = ""; card = nil; layout = nil
         Task {
             do {
-                _ = try await Task.detached { try adb.console() }.value
-                layout = .android
+                let serial = try await Task.detached { try adb.console() }.value
+                let vaman = await Task.detached { adb.isVamanOS(serial) }.value
+                layout = vaman ? .vamanos : .android
             } catch {
                 problem = "\(error.localizedDescription) Only Android consoles can be checked by USB; for others, put the card in your Mac."
             }

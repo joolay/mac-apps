@@ -22,7 +22,8 @@ enum Cards {
             return (layout == .android ? try Catalog.load(local) : try stick(local), try hash(local))
         }
         guard let root = (store as? CardStore)?.root else { throw ArcadeError("This device's games are read with its card in the Mac.") }
-        return (try folders(root), "")
+        // vamanOS nests the system folders one level under roms/, instead of at the card's root.
+        return (try folders(layout == .vamanos ? root.appendingPathComponent("roms") : root), "")
     }
 
     /// The games in a saved copy of a game list.

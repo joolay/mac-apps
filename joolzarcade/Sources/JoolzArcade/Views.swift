@@ -65,6 +65,7 @@ struct ConsoleView: View {
     @State private var confirmRemove = false
     @State private var confirmVamanInstall = false
     @State private var confirmVamanRestore = false
+    @State private var showPrepareCard = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -82,6 +83,7 @@ struct ConsoleView: View {
                 if model.isAndroid {
                     Button("Card in the console (USB)") { model.connectConsole() }.disabled(!model.adbReady)
                 }
+                Button("Prepare a new SD card…") { showPrepareCard = true }
             }
             Section("2. Make changes") {
                 ForEach(device.layout.features, id: \.self) { Text($0) }
@@ -108,15 +110,21 @@ struct ConsoleView: View {
             Button("Remove companion from the console…", role: .destructive) { confirmRemove = true }.disabled(!model.adbReady)
             Text("It starts with the console and is all you need to manage games over Wi-Fi. Installing and removing it need the cable.")
         }
-        Section("Launcher (the console's menu)") {
-            Text("The changed launcher opens JoolzArcade from its Wi-Fi settings item, for Reload game menu. The maker's launcher stays on the console underneath.")
-            Button("Install JoolzArcade launcher… (cable)") { model.installLauncher() }.disabled(!model.adbReady)
-            Button("Restore original launcher") { model.restoreLauncher() }.disabled(!model.adbReady && model.companion == nil)
-        }
-        Section("3. Reload the console") {
-            Text("With the card in the console, this makes its menu read the new list, over Wi-Fi or the cable. The console's JoolzArcade app has the same button.")
-            Button("Reload menu on console") { confirmReload = true }.disabled(!model.adbReady && model.companion == nil)
-            if model.needsReload { Text("Your changes are on the card but the menu hasn't reloaded yet.").foregroundStyle(.orange) }
+        if !model.isVamanOS {
+            Section("Launcher (the console's menu)") {
+                Text("The changed launcher opens JoolzArcade from its Wi-Fi settings item, for Reload game menu. The maker's launcher stays on the console underneath.")
+                Button("Install JoolzArcade launcher… (cable)") { model.installLauncher() }.disabled(!model.adbReady)
+                Button("Restore original launcher") { model.restoreLauncher() }.disabled(!model.adbReady && model.companion == nil)
+            }
+            Section("3. Reload the console") {
+                Text("With the card in the console, this makes its menu read the new list, over Wi-Fi or the cable. The console's JoolzArcade app has the same button.")
+                Button("Reload menu on console") { confirmReload = true }.disabled(!model.adbReady && model.companion == nil)
+                if model.needsReload { Text("Your changes are on the card but the menu hasn't reloaded yet.").foregroundStyle(.orange) }
+            }
+        } else {
+            Section("3. Reload the console") {
+                Text("EmulationStation re-scans roms/ itself when it starts, or from its own menu — JoolzArcade doesn't need to trigger that.")
+            }
         }
         Section("vamanOS (official firmware)") {
             if model.vamanInstalled {
@@ -190,6 +198,66 @@ struct ConsoleView: View {
                 .padding(20)
                 .frame(width: 440)
             }
+        }
+        .sheet(isPresented: $showPrepareCard) {
+            if let device = model.console { PrepareCardView(profile: device) }
+        }
+    }
+}
+
+struct PrepareCardView: View {
+    @EnvironmentObject var model: Model
+    let profile: ConsoleProfile
+    @Environment(\.dismiss) private var dismiss
+    @State private var disks: [CardPrep.Disk] = []
+    @State private var chosen: CardPrep.Disk?
+    @State private var exFAT = false
+    @State private var copyLibrary = true
+    @State private var confirmErase = false
+    @State private var loading = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Prepare a new SD card for \(profile.name)").font(.headline)
+            Text(profile.layout == .easyroms
+                 ? "Erases the card and lays out a BOOT and an EASYROMS partition, the way this device expects."
+                 : "Erases the card and lays out one games partition, the way this device expects.")
+                .foregroundStyle(.secondary)
+            if loading {
+                ProgressView("Looking for cards…").frame(maxWidth: .infinity)
+            } else if disks.isEmpty {
+                Text("No external card found. Put the blank SD card in a reader (or the console, in USB storage mode) and open this again.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("Card", selection: $chosen) {
+                    Text("Choose…").tag(CardPrep.Disk?.none)
+                    ForEach(disks) { d in Text("\(d.name) — \(d.size)").tag(Optional(d)) }
+                }
+                if profile.layout != .easyroms {
+                    Picker("Format", selection: $exFAT) {
+                        Text("FAT32 (most compatible)").tag(false)
+                        Text("exFAT (cards over 32 GB, if the device supports it)").tag(true)
+                    }
+                }
+                Toggle("Copy my library's games onto it afterwards", isOn: $copyLibrary)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Erase and prepare…", role: .destructive) { confirmErase = true }
+                    .disabled(chosen == nil).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .task { disks = (try? CardPrep.disks()) ?? []; loading = false }
+        .confirmationDialog("Erase \(chosen?.name ?? "this card") (\(chosen?.size ?? ""))?", isPresented: $confirmErase) {
+            Button("Erase and prepare", role: .destructive) {
+                if let d = chosen { model.prepareCard(disk: d, for: profile.id, exFAT: exFAT, copyLibrary: copyLibrary) }
+                dismiss()
+            }
+        } message: {
+            Text("Everything on \(chosen?.name ?? "this card") is permanently deleted, and it's laid out fresh for \(profile.name). Make sure this is the blank card, not anything else plugged in.")
         }
     }
 }

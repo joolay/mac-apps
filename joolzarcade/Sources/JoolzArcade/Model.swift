@@ -43,12 +43,15 @@ final class Model: ObservableObject {
     var consoleKey: String { console?.id ?? "ps202" }
     var tag: String { console?.tag ?? "PS202" }
     var layout: Layout? { connected ? loadedLayout : console?.layout }
-    var isAndroid: Bool { console?.layout == .android }
+    /// Android-flavoured device, stock menu or vamanOS: still the same adb-reachable Android underneath.
+    var isAndroid: Bool { console?.layout == .android || console?.layout == .vamanos }
+    var isVamanOS: Bool { console?.layout == .vamanos }
     /// The open card or console belongs to the Android menu kind.
-    var androidLoaded: Bool { connected && loadedLayout == .android }
+    var androidLoaded: Bool { connected && (loadedLayout == .android || loadedLayout == .vamanos) }
 
     var systems: [String] {
-        let folders = loadedLayout == .easyroms ? cardRoot.map { Array(Cards.systemFolders($0).keys) } ?? [] : []
+        let base: URL? = loadedLayout == .easyroms ? cardRoot : loadedLayout == .vamanos ? cardRoot?.appendingPathComponent("roms") : nil
+        let folders = base.map { Array(Cards.systemFolders($0).keys) } ?? []
         return Array(Set(games.map(\.system) + folders)).sorted()
     }
     var connected: Bool { store != nil }
@@ -125,6 +128,64 @@ final class Model: ObservableObject {
         if let card {
             do { try CardSettings(console: profile).write(card) } catch { note("\(name) added, but its settings couldn't be written to the card: \(error.localizedDescription)") }
             openCard(card)
+        }
+    }
+
+    /// Changes how the currently selected device keeps its games (e.g. once vamanOS replaces its menu).
+    private func setLayout(_ layout: Layout) {
+        guard let id = selected, let i = consoles.firstIndex(where: { $0.id == id }) else { return }
+        consoles[i].layout = layout
+        try? ConsoleProfile.save(consoles, library)
+    }
+
+    // MARK: Preparing a blank SD card
+
+    /// Erases a disk, partitions it the way `profile`'s device expects, marks it as that device's
+    /// card, and (optionally) copies every game from your library onto it.
+    func prepareCard(disk: CardPrep.Disk, for profileId: String, exFAT: Bool, copyLibrary: Bool) {
+        guard !busy, let profile = consoles.first(where: { $0.id == profileId }) else { return }
+        let libraryFolder = gamesFolder, stop = stopFlag
+        job("Partitioning \(disk.name) (\(disk.size)) for \(profile.name)…") {
+            let parts = CardPrep.plan(for: profile.layout, exFAT: exFAT)
+            let mounts = try await Self.background { try CardPrep.partition(disk, parts) }
+            guard let gamesRoot = mounts.last else { throw ArcadeError("The card didn't mount after partitioning.") }
+            try CardSettings(console: profile).write(gamesRoot)
+            var summary = "Card ready for \(profile.name)."
+            if copyLibrary {
+                self.say("Copying your library's games onto the card…")
+                let base = profile.layout == .vamanos ? gamesRoot.appendingPathComponent("roms") : gamesRoot
+                let list = try await Self.background { () -> [(system: String, file: String)] in
+                    let fm = FileManager.default
+                    let romsFolder = libraryFolder.appendingPathComponent("roms")
+                    var all: [(String, String)] = []
+                    for system in ((try? fm.contentsOfDirectory(atPath: romsFolder.path)) ?? []).sorted() {
+                        let dir = romsFolder.appendingPathComponent(system)
+                        for file in (((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") }).sorted() {
+                            var isDir: ObjCBool = false
+                            guard fm.fileExists(atPath: dir.appendingPathComponent(file).path, isDirectory: &isDir), !isDir.boolValue else { continue }
+                            all.append((system, file))
+                        }
+                    }
+                    return all
+                }
+                var copied = 0, skipped = 0
+                for (system, file) in list {
+                    if stop.stop { break }
+                    let dest = base.appendingPathComponent("\(system)/\(file)")
+                    if FileManager.default.fileExists(atPath: dest.path) { skipped += 1; continue }
+                    do {
+                        try await Self.background {
+                            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                            try Files.copy(libraryFolder.appendingPathComponent("roms/\(system)/\(file)"), dest)
+                        }
+                        copied += 1
+                    } catch { skipped += 1 }
+                }
+                summary += " Copied \(copied) games" + (skipped > 0 ? ", \(skipped) already there or skipped." : ".")
+            }
+            self.selected = profile.id
+            try await self.load(CardStore(root: gamesRoot), profile.layout)
+            self.note(summary)
         }
     }
 
@@ -249,7 +310,8 @@ final class Model: ObservableObject {
         guard let adb = ADB.find() else { note("Install adb first."); return }
         job("Looking for the console…") {
             let serial = try await Self.background { try adb.console() }
-            try await self.load(AdbStore(adb: adb, serial: serial), .android)
+            let vaman = try await Self.background { adb.isVamanOS(serial) }
+            try await self.load(AdbStore(adb: adb, serial: serial), vaman ? .vamanos : .android)
         }
     }
 
@@ -887,6 +949,7 @@ final class Model: ObservableObject {
                 try VamanOS.run(["verify"], adb: adb.path, serial: serial, python: python, onPrompt: { _ in false }, say: self.say, stop: { stop.stop })
             }
             VamanOS.markInstalled(tag, in: lib)
+            self.setLayout(.vamanos)
             self.note("vamanOS is installed. The console now starts into EmulationStation.")
         }
     }
